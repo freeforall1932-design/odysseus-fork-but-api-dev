@@ -146,3 +146,14 @@ def test_describe_reports_litellm_active(stub_router):
     assert described["litellm"]["ok"] is True
     assert described["ready"] is True
     assert "nvapi-stub-key-for-tests" not in json.dumps(described)
+
+
+def test_router_enables_native_hard_limits(stub_router):
+    """rpm/rpd are routing weights unless the pre-call check is on."""
+    router, _port = stub_router
+    from src.hermes_router import PRECALL_CHECKS
+
+    assert "enforce_model_rate_limits" in PRECALL_CHECKS
+    described = router.describe()
+    assert described["hard_limits"]["pre_call_checks"] == list(PRECALL_CHECKS)
+    assert described["hard_limits"]["num_retries"] == 0

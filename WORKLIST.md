@@ -8,7 +8,9 @@ audit**. Tasks are sized for one sitting each: S ≈ under an hour, M ≈ half a
 (`arena/d5cf1ff7-odysseus-fork-but-api-dev` → `main`), verified by a full-suite run and
 `upstream_sync.py --check-only` 27/27. Merge it with a **merge commit** — it carries the upstream
 merge commits that link the fork's history. Track A (A1–A6) + Hermes harness shipped on
-`arena/11068fbe-odysseus-fork-but-api-dev` (upstream sync @ `57c3bcea`, 278 commits).
+`arena/11068fbe-odysseus-fork-but-api-dev` (upstream sync @ `57c3bcea`, 278 commits; PR **#27**).
+The litellm pin question is resolved in `docs/LITELLM_PIN_RESEARCH.md` (shipped floor
+`>=1.100.4`; `1.82.9` is not installable and admits 20 advisories).
 
 ## Decisions this worklist implements (from the Q&A)
 
@@ -256,3 +258,52 @@ unrelated deprecation warnings were cleaned up separately.
 - [x] Replaced deprecated SQLAlchemy and Pydantic APIs responsible for the two warnings; confirmed they are gone in the security-area run.
 - [ ] After approved security changes, rerun focused tests, related security suites, then the broader suite as practical.
 - [x] Recorded the validation commands/results in `audit.md`; baseline passes do not prove the audit findings are fixed.
+
+---
+
+## Track E — Orchestrator hardening (researched 2026-12-14)
+
+Context: `docs/LITELLM_PIN_RESEARCH.md` (pin decision) and `docs/REFERENCE_PROJECTS.md`
+(what was taken from the six linked repos). These are the gaps the research found; each is
+sized for one sitting.
+
+**E1 — Stop duplicating LiteLLM's limit handling; keep only what it cannot do** · M · `src/hermes_models.py`, `src/hermes_router.py`
+- [x] Native limits that are currently *not* used: add `rpd` (50/1,000) + `daily_reset_time: "00:00"` to the OpenRouter `:free` deployments and turn on `optional_pre_call_checks=["enforce_model_rate_limits"]` so `rpm`/`rpd` are **hard** limits, not routing weights. Shipped: `PRECALL_CHECKS` in `src/hermes_router.py`, `rpd`/`daily_reset_time` in `build_deployments()`, surfaced in `describe()["hard_limits"]`; tests in `test_hermes_models.py` + `test_hermes_router_e2e.py`.
+- [ ] Keep the pacer's monotonic min-interval (≥1.60 s NIM, ≥3.40 s `:free`) — LiteLLM has no equivalent — but drop the duplicated `max_parallel`/cooldown logic where the Router already does it.
+- [ ] `max_parallel_requests` queues overflow indefinitely in 1.113.4: add `max_parallel_requests_queue_size` (0 = reject immediately) once the installed version supports it, else keep the pacer's semaphore.
+- [ ] Keep `num_retries=0` explicit on every `:free` deployment (Router default is 2).
+- [x] Tests: min-interval spacing (stub e2e), deployment shape (`rpd`/`daily_reset_time`/`num_retries`/`rpm`), and `hard_limits` in `describe()`.
+- [ ] Still open: a test that *spends* the `rpd` budget and asserts the refusal comes from LiteLLM (needs a fake clock or a tiny `rpd` on a stub deployment).
+
+**E2 — One orchestrator surface: route the app path through the same laws** · M · `src/llm_core.py`, `src/key_pool.py`
+- [ ] The chat/agent path uses `key_pool` cooldowns but no min-interval. Apply `hermes_pacer` spacing to `llm_core` dispatches per `(endpoint, key)` so chat turns stop bursting providers too.
+- [ ] Keep behaviour when the pacer is disabled (`ODYSSEUS_KEY_POOL_DISABLED`, tests) — spacing must be a no-op, not a hang.
+- [ ] Tests: N rapid turns on one key are spaced; a disabled pool is unaffected.
+
+**E3 — Council becomes the "council" half of the goal** · M · `src/council.py`, `routes/auto_routes.py`
+- [ ] Wire the pacer + tier chain into council fanout so a 4-member council walks keys/tiers instead of storming one endpoint (the existing `max_parallel_requests=1` claim in `docs/HERMES_HARNESS.md` is advisory today).
+- [ ] Add a one-click **"Build my council"** auto-fill: pick N distinct providers/tiers from `.env`, create the member list, and show the cost in RPM terms before running.
+- [ ] Tests: fanout honours per-key spacing; auto-fill produces distinct members and never picks an excluded model.
+
+**E4 — Harness run surface in the provider hub** · M · `static/js/providerHub.js`, `routes/hermes_routes.py`
+- [ ] The Hermes harness (`POST /api/hermes/run`) has no UI; only the Team tab exists. Add a "Hermes" pane: task box, live step/tool log, step + call caps, workspace picker (default from `ODYSSEUS_WORKSPACE_DEFAULT`).
+- [ ] Show the pacing state from `GET /api/hermes/status` (per-key in-window count, next dispatch, daily-cap remaining) — this is the debugging view for 429s.
+- [ ] Node tests for the pure event → step-row helpers; `node --check`.
+
+**E5 — Tool/MCP resilience (the original "tools keep failing" complaint)** · M · `src/hermes_tools.py`, `src/hermes_harness.py`
+- [ ] A failing tool/MCP call must return `{"ok": false}` and continue (already true in the harness) — extend the same contract to the app's MCP servers and note which ones are retryable.
+- [ ] Timeout + one retry per tool call, then a model-visible error, so a hung MCP server cannot wedge the loop.
+- [ ] Tool-call budget per step and a "no progress" detector (same tool + same args twice → stop with a note).
+- [ ] Tests: hung tool times out, retry once, loop continues; repeated identical call stops.
+
+**E6 — Ops: make setup genuinely zero-touch** · S · `scripts/`, `docs/`
+- [ ] `python scripts/hermes_doctor.py`: prints `.env` key presence (masked), litellm version vs floor, live NIM slug diff, `.venv` health, and the exact next command. Should be the first thing a Windows user runs.
+- [ ] `pip-audit (advisory)` CI job has been red on every run of this branch: `pip-audit -r requirements.txt --strict` fails inside its own resolution step. Diagnose and either fix the invocation or make the job fail on findings only.
+- [ ] Note the safe version pairing (litellm 1.113.4 + Python 3.11.5+) in the setup docs.
+
+**E7 — Reference-project intake (link-only, no vendoring)** · S each · `docs/REFERENCE_PROJECTS.md`
+- [x] `universal-modder` — **integration plan written** (requested 2026-12-14): `docs/UNIVERSAL_MODDER_PLAN.md` (4 phases: recon inventory → reversible patching → MCP-first RE/asset gen → skill pack + agent-team preset). Implementation stays open until approved.
+- [ ] `awesome-freellm-apis` — port its free-provider evidence rules (which key/model/limit came from where) into `src/provider_presets.py` guards.
+- [ ] `ChatDev` — the role/chat-chain model is already A1–A8; only the "code review loop" nuance is left (done in A7).
+- [ ] `SillyTavern` / `chatbox` — character cards + preset import are the reusable ideas; out of scope until the orchestrator is stable.
+- [ ] `ghidra-mcp` — lazy tool loading + convention enforcement for the MCP layer (pairs with E5).

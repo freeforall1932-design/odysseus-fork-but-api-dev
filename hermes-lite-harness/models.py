@@ -292,6 +292,12 @@ def build_deployments(nvidia_keys: List[str], openrouter_key: str = "",
                         "api_base": OPENROUTER_BASE_URL,
                         "api_key": openrouter_key,
                         "rpm": OPENROUTER_FREE_RPM,
+                        # Native daily ceiling, enforced by
+                        # optional_pre_call_checks=["enforce_model_rate_limits"].
+                        # `rpd`/`tpd` are otherwise only routing metadata; the
+                        # pacer's daily_cap stays as the second line of defence.
+                        "rpd": openrouter_daily_cap,
+                        "daily_reset_time": "00:00",
                         "max_parallel_requests": 1,
                         "num_retries": 0,  # :free — a 429 must not burn daily quota
                     },

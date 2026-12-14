@@ -46,6 +46,12 @@ from src.hermes_pii import scrub_enabled, scrub_messages
 
 logger = logging.getLogger(__name__)
 
+#: Pre-call checks that turn the per-deployment limits into hard refusals.
+#: ``enforce_model_rate_limits`` is the one that matters here: it enforces
+#: ``rpm``/``tpm``/``rpd``/``tpd`` before dispatch instead of treating them as
+#: routing weights. Kept in a tuple so tests and the status endpoint agree.
+PRECALL_CHECKS = ("enforce_model_rate_limits",)
+
 
 def _litellm():
     """Import litellm or return None (never raise at import time)."""
@@ -116,7 +122,14 @@ class HermesRouter:
                 model_list=self._autofill.deployments,
                 fallbacks=self._autofill.fallbacks,
                 routing_strategy="simple-shuffle",
+                # Router default is 2; a retry on a :free deployment spends a
+                # daily unit for nothing, so retries stay off at the router too.
                 num_retries=0,
+                # Without this, `rpm`/`rpd` are only routing weights — LiteLLM
+                # never refuses a dispatch. With it, a spent RPM/RPD raises
+                # before the provider call (so it cannot cool the deployment or
+                # burn quota) and the fallback chain takes over.
+                optional_pre_call_checks=list(PRECALL_CHECKS),
             )
         except Exception as exc:  # pragma: no cover - defensive
             self._router_error = f"Router build failed ({type(exc).__name__})"
@@ -292,6 +305,10 @@ class HermesRouter:
             "router_error": self._router_error,
             "live_missing": self._live_missing,
             "scrub_enabled": scrub_enabled(),
+            "hard_limits": {"pre_call_checks": list(PRECALL_CHECKS),
+                            "num_retries": 0,
+                            "openrouter_rpd": (self._autofill.openrouter_daily_cap
+                                              if self._autofill else None)},
         }
 
 

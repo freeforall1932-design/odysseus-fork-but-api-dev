@@ -87,3 +87,33 @@ def test_all_models_have_context():
     for m in ALL_MODELS:
         assert m.context > 0
         assert m.litellm_id.startswith("nvidia_nim/") or m.litellm_id.startswith("openrouter/")
+
+
+def test_openrouter_free_deployments_carry_native_daily_cap():
+    """rpd/daily_reset_time let LiteLLM enforce the :free ceiling natively."""
+    from src.hermes_models import OPENROUTER_BASE_URL, build_deployments
+
+    deps, _fallbacks = build_deployments(["nvapi-key"], "sk-or-v1-key",
+                                         openrouter_daily_cap=1000)
+    free = [d for d in deps if d["litellm_params"]["api_base"] == OPENROUTER_BASE_URL]
+    assert free, "no OpenRouter :free deployment built"
+    for dep in free:
+        params = dep["litellm_params"]
+        assert params["rpd"] == 1000
+        assert params["daily_reset_time"] == "00:00"
+        assert params["num_retries"] == 0
+        assert params["rpm"] == 18
+        assert params["max_parallel_requests"] == 1
+
+
+def test_nvidia_deployments_have_no_daily_cap():
+    """NVIDIA trial has an RPM, not a documented per-day request cap."""
+    from src.hermes_models import NVIDIA_BASE_URL, build_deployments
+
+    deps, _fallbacks = build_deployments(["nvapi-key"], "", openrouter_daily_cap=50)
+    nvidia = [d for d in deps if d["litellm_params"]["api_base"] == NVIDIA_BASE_URL]
+    assert nvidia
+    for dep in nvidia:
+        assert "rpd" not in dep["litellm_params"]
+        assert dep["litellm_params"]["rpm"] == 38
+        assert dep["litellm_params"]["num_retries"] == 0
