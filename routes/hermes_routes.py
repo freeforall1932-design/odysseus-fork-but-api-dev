@@ -64,7 +64,19 @@ def setup_hermes_routes() -> APIRouter:
     def hermes_status(request: Request):
         require_api_token_scope(request, "chat")
         from src.hermes_pacer import describe_registry
-        return {**_router().describe(), "pacers": describe_registry()}
+        from src import llm_pacing
+        # `app_pacing` is the chat/agent path (Track E2): the same laws applied
+        # to llm_core dispatches, so one status page explains every wait.
+        return {
+            **_router().describe(),
+            "pacers": describe_registry(),
+            "app_pacing": {
+                "enabled": llm_pacing.pacing_enabled(),
+                "paced_hosts": [host for host, _factory in llm_pacing._PACED_HOSTS],
+                "openrouter_daily_cap": llm_pacing._openrouter_daily_cap(),
+                "model_selector": llm_pacing.model_selector_enabled(),
+            },
+        }
 
     @router.post("/hermes/autofill")
     def hermes_autofill(request: Request, body: AutofillBody):

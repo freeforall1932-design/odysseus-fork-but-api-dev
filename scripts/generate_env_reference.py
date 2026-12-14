@@ -374,6 +374,25 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
         "the endpoint's own key). Useful for isolating a misbehaving provider "
         "pool; a pool needs two keys anyway, so most installs never set it.",
     ),
+    "ODYSSEUS_LLM_PACING": (
+        "Model routing and providers", USER,
+        "Set to 0 to stop spacing chat/agent calls to providers with a "
+        "published rate limit (OpenRouter :free, NVIDIA NIM, Groq). On by "
+        "default because it is what keeps a burst of turns from coming back "
+        "as 429; local and paid endpoints are never paced either way.",
+    ),
+    "ODYSSEUS_OPENROUTER_DAILY_CAP": (
+        "Model routing and providers", USER,
+        "OpenRouter :free requests allowed per UTC day before the app stops "
+        "sending them: 50 on a free account, 1000 once at least $10 of "
+        "credits has been purchased. Every model on that endpoint shares it.",
+    ),
+    "ODYSSEUS_OPENROUTER_MODEL_SELECTOR": (
+        "Model routing and providers", USER,
+        "Set to 1 to send background work (summaries, titles, scheduled jobs) "
+        "to the :free variant of whichever OpenRouter model it picks, so it "
+        "cannot spend purchased credits. Foreground chat is never rewritten.",
+    ),
     "ODYSSEUS_STARTUP_WARMUPS": (
         "Deployment and first run", USER,
         "Opt-in startup pings of the configured model endpoints. Off by default "

@@ -2473,6 +2473,16 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: Optional[f
         messages_copy = non_sys
 
     provider = _detect_provider(url)
+    # Track E2 (opt-in): background work on OpenRouter uses the :free variant
+    # so it cannot spend the operator's credits. Off unless
+    # ODYSSEUS_OPENROUTER_MODEL_SELECTOR=1; foreground turns are never rewritten.
+    try:
+        from src import llm_pacing as _llm_pacing
+
+        model = _llm_pacing.effective_model(url, model, workload)
+    except Exception:  # pragma: no cover - selector is optional
+        pass
+
     cache_key = _get_cache_key(
         url, model, messages_copy, temperature, max_tokens, headers=headers,
         thinking_mode=thinking_mode, reasoning_effort=reasoning_effort,
@@ -2752,6 +2762,31 @@ async def llm_call_async_with_route_fallback(
     raise HTTPException(503, "All fallback candidates failed")
 
 
+async def _pace_dispatch(url: str, headers, model: str, workload: str) -> None:
+    """Space this dispatch to the provider's published limit (Track E2).
+
+    The Hermes router already paces its own traffic; this is the app path's
+    equivalent, so chat/agent turns stop bursting free tiers. Never raises
+    except on an exhausted ``:free`` daily budget, which the caller turns into
+    the same 429 it would have received anyway — before spending the request.
+    """
+    try:
+        from src import llm_pacing
+    except Exception:  # pragma: no cover - pacing is optional
+        return
+    # Cheap pre-check so local/paid endpoints never even enter the pacer.
+    if not llm_pacing.is_paced_url(url):
+        return
+    try:
+        await llm_pacing.pace_async(url, headers, model=model)
+    except Exception as exc:
+        from src.hermes_pacer import DailyCapExceeded
+
+        if isinstance(exc, DailyCapExceeded):
+            raise HTTPException(429, str(exc))
+        logger.debug("llm pacing skipped (%s)", type(exc).__name__)
+
+
 def _rotate_nonstream_key(headers, url, response, tried):
     """Next credential's headers after a key-scoped HTTP failure, or None."""
     try:
@@ -2997,6 +3032,7 @@ async def llm_call_async(
     while attempt < max_retries:
         attempt += 1
         start = time.time()
+        await _pace_dispatch(target_url, h, model, workload)
         try:
             async with _local_model_slot(target_url, model, workload):
                 note_model_activity(target_url, model)
@@ -3219,6 +3255,7 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: Op
 
     while True:
         rotated = False
+        await _pace_dispatch(target_url, active_headers, model, workload)
         async with _local_model_slot(target_url, model, workload):
             from src.agent_runtime.authority import active_request_authority
 

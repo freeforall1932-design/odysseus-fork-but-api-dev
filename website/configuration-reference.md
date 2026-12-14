@@ -21,7 +21,7 @@ described as a switch that turns something off, the read rejects `0`, `false`,
 `no` and `off` and treats everything else as on. The `Default` column is the
 value the code falls back to when the variable is unset, quoted from the source.
 
-The source tree reads **167** `ODYSSEUS_*` variables: 105 an operator may want to set, and 62 that are internal - sentinels, fixture switches, capture hooks and development tooling. The internal ones are listed too, in their own section, so this page can be checked against the source mechanically.
+The source tree reads **170** `ODYSSEUS_*` variables: 108 an operator may want to set, and 62 that are internal - sentinels, fixture switches, capture hooks and development tooling. The internal ones are listed too, in their own section, so this page can be checked against the source mechanically.
 
 > This page is generated. Edit `scripts/generate_env_reference.py` and
 > re-run it; `tests/test_env_reference.py` enforces that the committed page
@@ -68,9 +68,12 @@ The source tree reads **167** `ODYSSEUS_*` variables: 105 an operator may want t
 | `ODYSSEUS_FIRST_TOKEN_TIMEOUT` | `''` | `src/llm_core.py` | Seconds to wait for the first streamed token from a local endpoint before failing. Unset keeps the generous read timeout, which makes a stalled backend look like a hung agent. |
 | `ODYSSEUS_IMAGE_OPS_BASE` | `''` | `routes/gallery/gallery_routes.py` | Base URL of the image-operations backend (inpaint, outpainting and style transfer); a trailing slash is stripped before use. |
 | `ODYSSEUS_KEY_POOL_DISABLED` | `''` | `src/key_pool.py` | Set to 1 to turn off multi-key rotation entirely (every request uses the endpoint's own key). Useful for isolating a misbehaving provider pool; a pool needs two keys anyway, so most installs never set it. |
+| `ODYSSEUS_LLM_PACING` | *unset* | `src/llm_pacing.py` | Set to 0 to stop spacing chat/agent calls to providers with a published rate limit (OpenRouter :free, NVIDIA NIM, Groq). On by default because it is what keeps a burst of turns from coming back as 429; local and paid endpoints are never paced either way. |
 | `ODYSSEUS_LOCAL_MODEL_GATE` | `'true'` | `src/llm_core.py` | On by default. Set 0, false, no or off to drop the gate that checks a local endpoint before routing a request to it. |
 | `ODYSSEUS_MISTRAL_REASONING_EFFORT` | `'high'` | `src/llm_core.py` | Reasoning effort sent to Mistral thinking-capable models. The API accepts high, medium, low and none. |
 | `ODYSSEUS_MLX_IMAGE_VLM_MODEL` | *unset* | `scripts/mlx_image_server.py` | Vision-language model id for the MLX image server script. Required unless `--vlm-model` is passed on the command line. |
+| `ODYSSEUS_OPENROUTER_DAILY_CAP` | `''` | `src/llm_pacing.py` | OpenRouter :free requests allowed per UTC day before the app stops sending them: 50 on a free account, 1000 once at least $10 of credits has been purchased. Every model on that endpoint shares it. |
+| `ODYSSEUS_OPENROUTER_MODEL_SELECTOR` | *unset* | `src/llm_pacing.py` | Set to 1 to send background work (summaries, titles, scheduled jobs) to the :free variant of whichever OpenRouter model it picks, so it cannot spend purchased credits. Foreground chat is never rewritten. |
 | `ODYSSEUS_QWEN_ROUTE_THINKING` | `'auto'` | `src/agent_loop.py` | Thinking policy for the Qwen routing step. An unrecognized value falls back to `auto`. |
 | `ODYSSEUS_VISION_MODELS` | `''` | `src/chat_helpers.py` | Comma-separated model-name fragments that explicitly support inline images. |
 | `ODYSSEUS_VISION_PROBE` | `'1'` | `src/chat_helpers.py` | Allow a cached vision-capability probe against local model endpoints. |
@@ -320,7 +323,7 @@ reads three ways, because no single pattern covers the codebase:
   lines, so one read lives inside a string literal.
 
 The three passes are not redundancy. A line-based grep for a direct
-`os.environ.get("ODYSSEUS_...` call finds 128 of the 167 variables on this
+`os.environ.get("ODYSSEUS_...` call finds 128 of the 170 variables on this
 page. What it misses is reads through an env-reader helper, reads whose call
 spans more than one line, reads whose variable name is held in a module
 constant, and reads through a mapping passed in as an argument - which is the

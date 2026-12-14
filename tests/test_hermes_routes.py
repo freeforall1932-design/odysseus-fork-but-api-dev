@@ -56,3 +56,22 @@ def test_team_run_body_rejects_out_of_range_budget():
         TeamRunBody(task="x", max_calls=0)
     with pytest.raises(ValidationError):
         TeamRunBody(task="x", max_revisions=99)
+
+
+def test_status_reports_app_pacing():
+    """One status call explains both the harness and the chat path (E2)."""
+    import ast
+    from pathlib import Path
+
+    source = Path("routes/hermes_routes.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    status_fn = None
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "hermes_status":
+            status_fn = node
+            break
+    assert status_fn is not None, "hermes_status route missing"
+    body = ast.get_source_segment(source, status_fn) or ""
+    assert "app_pacing" in body
+    assert "pacing_enabled" in body
+    assert "paced_hosts" in body

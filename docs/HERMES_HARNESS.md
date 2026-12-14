@@ -62,6 +62,7 @@ NIM namespaces drift — the router validates slugs against live
 | `src/hermes_models.py` | Tiers, auto-fill from `.env`, LiteLLM deployments + Odysseus candidates, slug validation. |
 | `src/hermes_router.py` | `litellm.Router` + pre-call pacer + slug validator + PII hook; degrades to `llm_core`. Optional gateway on `0.0.0.0:4000`. |
 | `src/hermes_pii.py` | Regex PII scrubber (no NER download). |
+| `src/llm_pacing.py` | App-path pacing: applies the same pacer to `llm_core` chat/agent dispatches for published-limit hosts (Track E2). |
 | `src/hermes_tools.py` | Sandboxed `read_file` / `write_file` / `edit_patch` / `run_cmd` / `list_dir` (workspace-confined, `shell=False`). |
 | `src/hermes_harness.py` | ReAct loop: `max_parallel_subagents=1`, rolling state, compaction, step caps. Tool failures are data. |
 | `src/agent_team.py` | Architect / implementer / reviewer over one shared brief (see `docs/AGENT_TEAM.md`). |
@@ -110,6 +111,33 @@ the chair weighs arguments not counts. The Hermes pacer now protects it:
 `max_parallel_requests=1` per key means a 4-member debate walks keys
 instead of storming one. See `website/providers-auto-council.md`.
 
+## One set of laws for the whole app (Track E2)
+
+The chat, agent and task paths (`src/llm_core.py`) go through the key pool, not
+the Router — so they had cooldowns but no spacing. `src/llm_pacing.py` closes
+that: before every dispatch to a host with a **published** limit, the call waits
+its turn on the same `KeyPacer` registry the harness uses.
+
+| Host | Spacing | Window | Daily |
+|---|---|---|---|
+| `openrouter.ai` | 3.40 s | 18 RPM | 50 (or 1,000 with `ODYSSEUS_OPENROUTER_DAILY_CAP=1000`) |
+| `integrate.api.nvidia.com` | 1.60 s | 38 RPM | — |
+| `api.groq.com` | 2.00 s | 30 RPM | 1,000 |
+
+Everything else — local Ollama/LM Studio, paid OpenAI/Anthropic/xAI, unknown
+hosts — is untouched, so the app never gains latency it cannot justify. Pacing
+is per key, so a 3-key pool stays 3× faster than a 1-key pool. A spent `:free`
+daily budget raises `429` **before** the request is sent, which is the same
+answer the provider would have given, minus the wasted call.
+
+Opt-in extra: `ODYSSEUS_OPENROUTER_MODEL_SELECTOR=1` rewrites *background*
+workloads on OpenRouter to `<model>:free` so scheduled jobs cannot spend the
+operator's credits. Foreground turns are never rewritten. `ODYSSEUS_LLM_PACING=0`
+turns the whole thing off.
+
+`GET /api/hermes/status` reports both halves: `pacers` (harness) and
+`app_pacing` (chat path), with the paced hosts and the `:free` daily cap.
+
 ## Why tools/MCP stopped failing
 
 1. **Pacing before dispatch** — the loop can never put two requests on one
@@ -129,5 +157,6 @@ python -m pytest tests/test_hermes_pacer.py tests/test_hermes_models.py \
   tests/test_hermes_tools.py tests/test_hermes_harness.py \
   tests/test_agent_team.py tests/test_hermes_router.py \
   tests/test_hermes_router_e2e.py tests/test_hermes_routes.py \
-  tests/test_hermes_standalone_twin.py -q
+  tests/test_hermes_standalone_twin.py tests/test_llm_pacing.py \
+  tests/test_llm_core_pacing_wiring.py -q
 ```

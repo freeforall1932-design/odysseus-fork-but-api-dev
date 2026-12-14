@@ -276,9 +276,10 @@ sized for one sitting.
 - [ ] Still open: a test that *spends* the `rpd` budget and asserts the refusal comes from LiteLLM (needs a fake clock or a tiny `rpd` on a stub deployment).
 
 **E2 — One orchestrator surface: route the app path through the same laws** · M · `src/llm_core.py`, `src/key_pool.py`
-- [ ] The chat/agent path uses `key_pool` cooldowns but no min-interval. Apply `hermes_pacer` spacing to `llm_core` dispatches per `(endpoint, key)` so chat turns stop bursting providers too.
-- [ ] Keep behaviour when the pacer is disabled (`ODYSSEUS_KEY_POOL_DISABLED`, tests) — spacing must be a no-op, not a hang.
-- [ ] Tests: N rapid turns on one key are spaced; a disabled pool is unaffected.
+- [x] The chat/agent path uses `key_pool` cooldowns but no min-interval. Shipped `src/llm_pacing.py` + `_pace_dispatch()` in `llm_core` (non-stream and stream), per key, for hosts with a published limit (OpenRouter `:free`, NVIDIA NIM, Groq). Local/paid hosts are never paced.
+- [x] Keep behaviour when pacing is disabled (`ODYSSEUS_LLM_PACING=0`): the pacer is a no-op, not a hang; a spent `:free` daily budget surfaces as `429` before dispatch.
+- [x] Tests: `tests/test_llm_pacing.py` (policy) + `tests/test_llm_core_pacing_wiring.py` (both call sites, cap → 429, disabled path, local host untouched). Full llm_core/key_pool sweep: 0 new failures vs the pre-change baseline.
+- [ ] Still open: surface per-endpoint pacing in the provider hub card (pairs with E4), and decide whether a paced `429` should rotate to another key instead of failing the turn.
 
 **E3 — Council becomes the "council" half of the goal** · M · `src/council.py`, `routes/auto_routes.py`
 - [ ] Wire the pacer + tier chain into council fanout so a 4-member council walks keys/tiers instead of storming one endpoint (the existing `max_parallel_requests=1` claim in `docs/HERMES_HARNESS.md` is advisory today).

@@ -111,6 +111,7 @@ PY_COMPILE_FILES = [
     "src/agent_team.py",
     "src/auto_router.py",
     "src/council.py",
+    "src/llm_pacing.py",
     "src/hermes_harness.py",
     "src/hermes_models.py",
     "src/hermes_pacer.py",
