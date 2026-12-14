@@ -32,6 +32,9 @@ Never install it on the same host as a personal Odysseus holding API keys, never
 network you do not own, and keep any Odysseus-side integration behind an explicit authorization
 gate. Its own README carries the same disclaimer.
 
+**Decision (user, 2026-12-14): the two connection points are a separate add-on product, not a
+feature of Odysseus.** Prototype plan: [`docs/DECEPTICON_ADDON_PLAN.md`](DECEPTICON_ADDON_PLAN.md).
+
 ## LiteLLM supply-chain and advisory sources (checked 2026-12-14)
 
 Read while deciding the `litellm` pin (see `docs/LITELLM_PIN_RESEARCH.md`):

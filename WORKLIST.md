@@ -311,9 +311,9 @@ sized for one sitting.
 - [ ] `ChatDev` — the role/chat-chain model is already A1–A8; only the "code review loop" nuance is left (done in A7).
 - [ ] `SillyTavern` / `chatbox` — character cards + preset import are the reusable ideas; out of scope until the orchestrator is stable.
 - [ ] `ghidra-mcp` — lazy tool loading + convention enforcement for the MCP layer (pairs with E5).
-- [ ] `Decepticon` (assessed 2026-12-14) — three candidate uses, none started: (a) point its
-  `DECEPTICON_LLM__PROXY_URL` at our `serve_gateway()` so its agents inherit our pacing/tiers
-  (verify its onboard accepts a custom OpenAI-compatible base URL first); (b) register
-  `decepticon mcp serve` as an opt-in, admin-only MCP server; (c) borrow eco/max/test per-agent
-  tiers + fresh-context-per-objective + tmux prompt detection. Not to be rebuilt in-app; must
-  never share a host with the API keys. Details in `docs/REFERENCE_PROJECTS.md`.
+- [ ] `Decepticon` (assessed 2026-12-14) — **user decision: (a) gateway + (b) MCP server are a
+  separate add-on product**, not an Odysseus feature. Prototype plan written: `docs/DECEPTICON_ADDON_PLAN.md`
+  (Phase 0 feasibility questions → Phase 1 paced doorway → Phase 2 MCP preset → Phase 3 packaging
+  under `decepticon-addon/`). Nothing built yet; continues in parallel with Track A–E.
+  (c) borrow eco/max/test per-agent tiers + fresh-context-per-objective + tmux prompt detection
+  stays a design-reference idea for later. Never on the host holding API keys; never rebuilt in-app.
