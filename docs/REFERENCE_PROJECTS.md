@@ -12,6 +12,26 @@ deliberately does not.
 | [ChatDev](https://github.com/freeforall1932-design/ChatDev) | ChatDev 2.0: LLM-powered multi-agent collaboration (architect/implementer/reviewer chat chain). | **Direct reference for Track A** (`src/agent_team.py`): role catalogue, sequential runner over one brief, reviewer REVISE loop (A7). | External process orchestration; Odysseus runs roles in-process. |
 | [awesome-freellm-apis](https://github.com/freeforall1932-design/awesome-freellm-apis) | 134+ free LLM APIs & keys from 40+ providers; one-click setup for Claude Code/Cursor/Codex. | Free-provider evidence + guard defaults already in `src/provider_presets.py` (`free_evidence`, `guard_rpm`/`guard_rpd`); Hermes tiers (`src/hermes_models.py`) follow the same evidence rules. | Key scraping/aggregation; Odysseus uses BYOK only. |
 
+## Assessed, not adopted (2026-12-14)
+
+**[Decepticon](https://github.com/BitterSecurity/Decepticon)** (Apache-2.0) — "Autonomous Hacking
+Agent for Red Team": 16 specialist agents over LangGraph, a Kali sandbox on its own network,
+persistent tmux shells for interactive tools, RoE/OPPLAN gating, a Neo4j attack graph, an MCP
+server (`decepticon mcp serve`), a pip SDK, and a **LiteLLM** gateway with tier-based
+credential-aware fallbacks (eco / max / test profiles).
+
+| Use it as | Verdict |
+|---|---|
+| A **paced model backend** for its agents — point its `DECEPTICON_LLM__PROXY_URL` at our `serve_gateway()` instead of the providers directly | **Best fit.** Its agents then inherit our pacer, tiers and `:free` daily caps instead of bursting NVIDIA/OpenRouter. Needs a check that its `onboard` accepts a custom OpenAI-compatible base URL. |
+| An **MCP server** registered in Odysseus (`mcp__decepticon__*`) | Good fit — `src/mcp_manager.py` already speaks stdio, reads tool annotations, and gates dispatch through policy + approvals. Opt-in, admin-only, disabled by default. |
+| A **design reference** | Take: per-agent model tiers (eco/max/test ≈ our Tier A/B/C), a fresh context window per objective, tmux prompt-detection for interactive tools (a real gap in `src/hermes_tools.py`), and the Blue Cell defensive lane (fits our own pending security audit). |
+| A **feature to rebuild inside Odysseus** | **No.** 16 agents, C2 (Sliver), BloodHound and an XBOW benchmark are their scope, not ours. |
+
+Safety: it is offensive tooling that shells out to real attack tooling and runs a C2 server.
+Never install it on the same host as a personal Odysseus holding API keys, never point it at a
+network you do not own, and keep any Odysseus-side integration behind an explicit authorization
+gate. Its own README carries the same disclaimer.
+
 ## LiteLLM supply-chain and advisory sources (checked 2026-12-14)
 
 Read while deciding the `litellm` pin (see `docs/LITELLM_PIN_RESEARCH.md`):
