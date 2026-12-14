@@ -8,7 +8,8 @@ Wraps ``litellm.Router`` (embedded, no separate proxy process) with:
 * PII scrubber hook before every dispatch (``hermes_pii``);
 * ``num_retries=0`` on ``:free`` deployments (a 429 must not burn quota);
 * graceful fallback to Odysseus ``llm_core`` when litellm is missing or
-  below the security pin (``>= 1.82.9``, never 1.82.7/1.82.8).
+  below the security pin (``>= LITELLM_MIN_SAFE_VERSION``, 1.100.4; never
+  the compromised 1.82.7/1.82.8, and not the 1.82.9 floor either).
 
 Optional OpenAI-compatible local gateway mode: :func:`serve_gateway`
 starts ``litellm proxy``-style serving on ``0.0.0.0:4000`` (Windows 11
@@ -34,6 +35,7 @@ from src.hermes_models import (
     validate_slug,
 )
 from src.hermes_pacer import (
+    LITELLM_MIN_SAFE_VERSION,
     DailyCapExceeded,
     get_pacer,
     litellm_version_ok,
@@ -83,7 +85,8 @@ def litellm_status() -> Dict[str, Any]:
     version = _litellm_version(mod)
     ok = litellm_version_ok(version)
     return {"installed": True, "version": version, "ok": ok,
-            "reason": "" if ok else f"litellm {version} below security pin >=1.82.9; llm_core fallback active"}
+            f"reason": "" if ok else f"litellm {version} below security pin "
+                f">={LITELLM_MIN_SAFE_VERSION}; llm_core fallback active"}
 
 
 class HermesRouter:

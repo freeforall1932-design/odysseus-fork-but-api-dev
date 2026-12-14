@@ -78,7 +78,8 @@ def test_pool_round_robin():
 
 
 def test_litellm_pin():
-    assert litellm_version_ok("1.82.9")
+    assert litellm_version_ok("1.100.4")
+    assert not litellm_version_ok("1.82.9")  # floor admits 20 advisories
     assert not litellm_version_ok("1.82.7")
     assert not litellm_version_ok("1.82.8")
     assert not litellm_version_ok(None)

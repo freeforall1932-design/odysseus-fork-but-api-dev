@@ -64,7 +64,11 @@ croniter
 # needing libpq-dev/pg_config on the host/image to compile it.
 psycopg2-binary
 # Hermes Lite harness (src/hermes_*.py): LiteLLM Router embedded in-process.
-# Security pin: >=1.82.9 — explicitly avoid compromised 2026-03-24 PyPI
-# releases 1.82.7 and 1.82.8. The harness degrades to llm_core when absent.
-litellm>=1.82.9
+# Security pin: >=1.100.4. Never the compromised 2026-03-24 releases
+# 1.82.7/1.82.8, and not the mandated 1.82.9 floor either: it still admits 20
+# published litellm advisories (4 critical, incl. SSTI and MCP auth bypass).
+# 1.100.4 closes the newest one (GHSA-7hp6-4w63-5g45).
+# tests/test_litellm_pin_advisories.py fails if the floor drifts.
+# The harness degrades to llm_core when absent.
+litellm>=1.100.4
 rich

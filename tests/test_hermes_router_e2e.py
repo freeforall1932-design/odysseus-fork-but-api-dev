@@ -31,7 +31,7 @@ def _litellm_version():
 _VERSION = _litellm_version()
 pytestmark = pytest.mark.skipif(
     not litellm_version_ok(_VERSION),
-    reason=f"litellm>=1.82.9 required (found {_VERSION})",
+    reason=f"litellm>=1.100.4 required (found {_VERSION})",
 )
 
 

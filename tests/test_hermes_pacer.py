@@ -69,8 +69,8 @@ def test_registry_shares_pacer_per_key():
 
 
 def test_litellm_pin_rejects_compromised():
-    assert litellm_version_ok("1.82.9")
-    assert litellm_version_ok("1.90.0")
+    assert litellm_version_ok("1.100.4")
+    assert litellm_version_ok("1.113.4")
     assert not litellm_version_ok("1.82.7")
     assert not litellm_version_ok("1.82.8")
     assert not litellm_version_ok(None)

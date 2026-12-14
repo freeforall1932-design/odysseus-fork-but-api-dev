@@ -15,8 +15,11 @@ Hermes app unusable (RPM storms, failing tools/requests/MCP).
 
 - **Windows 11, Python 3.11+** (all inference via external APIs; no local
   multi-billion-parameter weights on the 4 GB RTX 3050 Ti GPU).
-- **Security pin:** `litellm>=1.82.9` — explicitly avoid compromised
-  2026-03-24 PyPI releases `1.82.7` and `1.82.8`. Keys load strictly from
+- **Security pin:** `litellm>=1.100.4`. Never the compromised 2026-03-24
+  releases `1.82.7`/`1.82.8`, and not the mandated `1.82.9` floor either —
+  it still admits 20 published litellm advisories (4 critical). `1.100.4`
+  closes the newest one, GHSA-7hp6-4w63-5g45; `LITELLM_MIN_SAFE_VERSION`
+  and `tests/test_litellm_pin_advisories.py` enforce the-floor-once-more. Keys load strictly from
   `.env` (`python-dotenv`).
 
 ## Hard limits (non-negotiable)

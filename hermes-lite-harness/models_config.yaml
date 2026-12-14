@@ -1,6 +1,6 @@
 # Hermes Lite — deployment groups, per-key rpm caps, cooldowns, fallback chains.
 # Auto-fill: edit .env, not this file. Hard limits: NVIDIA rpm 38 / 1.60s,
-# OpenRouter :free rpm 18 / 3.40s / num_retries 0. Pin: litellm>=1.82.9.
+# OpenRouter :free rpm 18 / 3.40s / num_retries 0. Pin: litellm>=1.100.4.
 
 general_settings:
   master_key: "os.environ/LITELLM_MASTER_KEY"

@@ -29,7 +29,13 @@ OPENROUTER_FREE_DAILY_CAP_LOW = 50        # < $10 credits
 OPENROUTER_FREE_DAILY_CAP_HIGH = 1000     # >= $10 credits
 
 # LiteLLM security pin (spec §1): never resolve to 1.82.7 / 1.82.8.
+# The mandated floor 1.82.9 is the *minimum*; it still admits 20 published
+# advisories (4 critical, incl. SSTI in /prompts/test and MCP auth bypass).
+# LITELLM_MIN_SAFE_VERSION is the floor with no known open advisory — the
+# newest fix in the advisory database is GHSA-7hp6-4w63-5g45 (1.100.4).
+# tests/test_litellm_pin_advisories.py fails if this drifts.
 LITELLM_MIN_VERSION = "1.82.9"
+LITELLM_MIN_SAFE_VERSION = "1.100.4"
 LITELLM_COMPROMISED = ("1.82.7", "1.82.8")
 
 
@@ -366,7 +372,11 @@ def describe_registry() -> Dict:
 
 
 def litellm_version_ok(version: Optional[str]) -> bool:
-    """True when ``version`` satisfies the security pin (>= 1.82.9).
+    """True when ``version`` satisfies the hardened security pin.
+
+    Requires ``>= LITELLM_MIN_SAFE_VERSION`` (1.100.4) — the mandated 1.82.9
+    floor admits 20 published advisories — and never the compromised
+    ``1.82.7`` / ``1.82.8`` builds.
 
     ``None`` (litellm not installed) is *not* ok — callers fall back to the
     Odysseus ``llm_core`` path instead of importing litellm.
@@ -381,4 +391,5 @@ def litellm_version_ok(version: Optional[str]) -> bool:
         return False
     while len(parts) < 3:
         parts.append(0)
-    return tuple(parts) >= (1, 82, 9)
+    floor = [int(x) for x in LITELLM_MIN_SAFE_VERSION.split(".")]
+    return parts >= floor

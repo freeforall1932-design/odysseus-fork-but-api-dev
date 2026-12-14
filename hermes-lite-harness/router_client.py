@@ -17,6 +17,7 @@ from models import (
     validate_slug,
 )
 from pacer import (
+    LITELLM_MIN_SAFE_VERSION,
     DailyCapExceeded,
     get_pacer,
     litellm_version_ok,
@@ -66,7 +67,8 @@ def litellm_status() -> Dict[str, Any]:
     version = _litellm_version(mod)
     ok = litellm_version_ok(version)
     return {"installed": True, "version": version, "ok": ok,
-            "reason": "" if ok else f"litellm {version} below security pin >=1.82.9; llm_core fallback active"}
+            f"reason": "" if ok else f"litellm {version} below security pin "
+                f">={LITELLM_MIN_SAFE_VERSION}; llm_core fallback active"}
 
 
 class HermesRouter:

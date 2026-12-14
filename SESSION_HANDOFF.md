@@ -71,7 +71,18 @@ One paced multi-API orchestrator, two skins: in-app (`src/hermes_*.py`,
   `AgentTeamStep`, streamed by `POST /api/team/run`, rendered in the provider-hub
   **Team** tab.
 
-Pin: `litellm>=1.82.9` (never `1.82.7`/`1.82.8`). Keys come from `.env` only.
+Pin: `litellm>=1.100.4` (never `1.82.7`/`1.82.8`; the `1.82.9` floor is
+not safe either — 20 open advisories). Keys come from `.env` only.
+
+**Security finding (2026-12-14):** auditing the mandated floor against the
+GitHub advisory database showed `1.82.9` itself carries 20 open litellm
+advisories (4 critical: SSTI in `/prompts/test`, MCP auth bypass, arbitrary
+file write, plus credential-exfiltration SSRF). The newest fixed version is
+`1.100.4` (GHSA-7hp6-4w63-5g45), which has zero open advisories, so
+`LITELLM_MIN_SAFE_VERSION = "1.100.4"` is what `litellm_version_ok()` now
+enforces while `LITELLM_MIN_VERSION` keeps the handoff's number for the
+record. `tests/test_litellm_pin_advisories.py` pins the advisory table and
+fails if either the floor or the requirements/doc pins drift.
 
 ## 3. What is next
 
@@ -82,3 +93,8 @@ Pin: `litellm>=1.82.9` (never `1.82.7`/`1.82.8`). Keys come from `.env` only.
    B7 sync rotation, B8 200-with-error body, B9 Chatbox `Instance-Id`, B10
    browser test, B11 editable priority, B13 order-dependent tests.
 3. Security audit of the key pool + PII path (needs approval before it runs).
+4. The `pip-audit (advisory)` CI job is red: `pip-audit -r requirements.txt
+   --strict` resolves the whole tree, and `soupsieve>=4.0.0` (an upstream pin)
+   requires Python >=3.11.5 while this sandbox has 3.11.2 locally; on CI the
+   failure is inside `pip-audit`'s faked env, not a new dependency of ours.
+   It is `continue-on-error: true`, so it does not block the PR.

@@ -47,7 +47,7 @@ Excluded: Mistral Large 4, `flux-3-image-klein`, `nemotron-3.5-parse`,
 | File | What it does |
 |---|---|
 | `.env.example` | `NVIDIA_API_KEY`, `NVIDIA_API_KEY_2`, `OPENROUTER_API_KEY` |
-| `requirements.txt` | `litellm>=1.82.9`, `openai`, `pydantic`, `python-dotenv`, `rich`, `pytest` |
+| `requirements.txt` | `litellm>=1.100.4`, `openai`, `pydantic`, `python-dotenv`, `rich`, `pytest` |
 | `models_config.yaml` | Deployment groups, per-key rpm caps, cooldowns, fallback chains |
 | `pacer.py` | Thread/async-safe monotonic token-bucket / min-interval limiter per key |
 | `models.py` | Tier catalogue, `EXCLUDED` list, `autofill_from_env()`, deployment builder |
@@ -64,6 +64,8 @@ Excluded: Mistral Large 4, `flux-3-image-klein`, `nemotron-3.5-parse`,
 > edit the copies here — edit `src/hermes_*.py`, then re-run the sync. The
 > "sync standalone twin" job in CI fails if they drift (`--check`).
 
-Security pin: `litellm>=1.82.9` — never `1.82.7`/`1.82.8` (compromised 2026-03-24).
+Security pin: `litellm>=1.100.4` — never `1.82.7`/`1.82.8` (compromised
+2026-03-24), and not the `1.82.9` floor either (20 open advisories,
+4 critical). `1.100.4` closes the newest, GHSA-7hp6-4w63-5g45.
 Keys load strictly from `.env` (`python-dotenv`). PII scrubber on by default
 for `:free` endpoints (both free pools may log/train on inputs).

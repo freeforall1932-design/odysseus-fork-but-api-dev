@@ -5,7 +5,9 @@
 # Hard limits (spec §2, non-negotiable):
 #   NVIDIA NIM:  rpm 38, max_parallel_requests 1, pacer >= 1.60s per key
 #   OpenRouter :free: rpm 18, max_parallel_requests 1, pacer >= 3.40s, num_retries 0
-# Security pin: litellm>=1.82.9 (never 1.82.7 / 1.82.8).
+# Security pin: litellm>=1.100.4 (never the compromised 1.82.7/1.82.8, and
+# not the 1.82.9 floor — 20 open advisories; see
+# tests/test_litellm_pin_advisories.py).
 
 general_settings:
   master_key: "os.environ/LITELLM_MASTER_KEY"
