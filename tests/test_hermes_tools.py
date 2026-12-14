@@ -54,3 +54,116 @@ def test_parse_tool_calls():
     calls = parse_tool_calls(text)
     assert calls == [{"name": "read_file", "args": {"path": "a.txt"}}]
     assert parse_tool_calls("no tools here") == []
+
+
+# ---------------------------------------------------------------------------
+# E5 — resilience: timeout is data, transient failures retry once
+# ---------------------------------------------------------------------------
+
+def test_outer_timeout_turns_a_wedged_tool_into_data(tmp_path, monkeypatch):
+    """A tool that overruns its budget returns {"ok": false}, never hangs."""
+    import asyncio
+    import time
+
+    import src.hermes_tools as ht
+
+    monkeypatch.setattr(ht, "_outer_timeout", lambda args: 0.2)
+
+    class Wedged(ht.WorkspaceTools):
+        def dispatch(self, name, args):
+            time.sleep(1.0)
+            return {"ok": True, "output": "late", "error": ""}
+
+    tools = Wedged(tmp_path)
+    result = asyncio.run(tools.dispatch_async("list_dir", {}))
+    assert result["ok"] is False
+    assert result.get("timeout") is True
+    assert "timed out" in str(result).lower()
+
+
+def test_transient_detection():
+    from src.hermes_tools import is_transient
+
+    assert is_transient({"ok": False, "timeout": True})
+    assert is_transient({"ok": False, "error": "Permission denied"})
+    assert is_transient({"ok": False, "error": "resource temporarily unavailable"})
+    # Not transient: a bad argument or an unknown tool will fail again.
+    assert not is_transient({"ok": False, "error": "unknown tool: nope"})
+    assert not is_transient({"ok": True})
+    assert not is_transient(None)
+
+
+def test_dispatch_with_retry_retries_a_transient_failure_once():
+    import asyncio
+
+    from src.hermes_tools import dispatch_with_retry
+
+    class Flaky:
+        def __init__(self):
+            self.calls = 0
+
+        async def dispatch_async(self, name, args):
+            self.calls += 1
+            if self.calls == 1:
+                return {"ok": False, "output": "", "error": "Permission denied"}
+            return {"ok": True, "output": "fine", "error": ""}
+
+    fake = Flaky()
+    result = asyncio.run(dispatch_with_retry(fake, "read_file", {"path": "a"}))
+    assert result["ok"] is True
+    assert fake.calls == 2
+
+
+def test_dispatch_with_retry_gives_up_after_one_retry():
+    import asyncio
+
+    from src.hermes_tools import dispatch_with_retry
+
+    class Always:
+        def __init__(self):
+            self.calls = 0
+
+        async def dispatch_async(self, name, args):
+            self.calls += 1
+            return {"ok": False, "output": "", "error": "Permission denied"}
+
+    fake = Always()
+    result = asyncio.run(dispatch_with_retry(fake, "read_file", {"path": "a"}))
+    assert result["ok"] is False
+    assert fake.calls == 2  # original + exactly one retry
+
+
+def test_dispatch_with_retry_does_not_retry_a_permanent_failure():
+    import asyncio
+
+    from src.hermes_tools import dispatch_with_retry
+
+    class Permanent:
+        def __init__(self):
+            self.calls = 0
+
+        async def dispatch_async(self, name, args):
+            self.calls += 1
+            return {"ok": False, "output": "", "error": "unknown tool: nope"}
+
+    fake = Permanent()
+    asyncio.run(dispatch_with_retry(fake, "nope", {}))
+    assert fake.calls == 1
+
+
+def test_dispatch_with_retry_can_be_disabled():
+    import asyncio
+
+    from src.hermes_tools import dispatch_with_retry
+
+    class Flaky:
+        def __init__(self):
+            self.calls = 0
+
+        async def dispatch_async(self, name, args):
+            self.calls += 1
+            return {"ok": False, "output": "", "error": "Permission denied"}
+
+    fake = Flaky()
+    asyncio.run(dispatch_with_retry(fake, "read_file", {}, retries=0))
+    assert fake.calls == 1

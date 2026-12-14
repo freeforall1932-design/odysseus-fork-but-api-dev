@@ -54,15 +54,67 @@ def test_empty_task_errors(tmp_path):
 
 
 def test_step_cap_stops_runaway(tmp_path):
+    """A model that keeps making *different* calls is stopped by the cap."""
+    tools = WorkspaceTools(tmp_path)
+    calls = {"n": 0}
+
+    async def fake(messages, tool_schemas):
+        calls["n"] += 1
+        return '```json\n{"tool": "list_dir", "args": {"path": "d%d"}}\n```' % calls["n"]
+
+    import asyncio
+    events = asyncio.run(_collect("loop forever", tools, fake, HarnessConfig(max_steps=2)))
+    assert events[-1]["type"] == "error"
+    assert "cap reached" in events[-1]["message"]
+
+
+def test_identical_repeated_call_stops_as_no_progress(tmp_path):
+    """E5 — the same tool call twice in a row is a loop, not work."""
     tools = WorkspaceTools(tmp_path)
 
     async def fake(messages, tool_schemas):
         return '```json\n{"tool": "list_dir", "args": {}}\n```'
 
     import asyncio
-    events = asyncio.run(_collect("loop forever", tools, fake, HarnessConfig(max_steps=2)))
-    assert events[-1]["type"] == "error"
-    assert "cap reached" in events[-1]["message"]
+    events = asyncio.run(_collect("loop forever", tools, fake,
+                                  HarnessConfig(max_steps=20, max_repeats=2)))
+    done = events[-1]
+    assert done["type"] == "done", events
+    assert done["stopped"] == "no_progress"
+    assert "identical arguments" in done["detail"]
+    # Two calls were made, then it stopped — it never burned the 20-step cap.
+    assert done["tool_calls"] == 2
+
+
+def test_repeat_guard_can_be_disabled(tmp_path):
+    tools = WorkspaceTools(tmp_path)
+
+    async def fake(messages, tool_schemas):
+        return '```json\n{"tool": "list_dir", "args": {}}\n```'
+
+    import asyncio
+    events = asyncio.run(_collect("loop", tools, fake,
+                                  HarnessConfig(max_steps=3, max_repeats=0)))
+    assert events[-1]["type"] == "error"  # falls back to the step cap
+
+
+def test_tool_event_reports_the_repeat_count(tmp_path):
+    tools = WorkspaceTools(tmp_path)
+    calls = {"n": 0}
+
+    async def fake(messages, tool_schemas):
+        calls["n"] += 1
+        # Repeat once, then finish, so the guard never trips.
+        if calls["n"] <= 2:
+            return '```json\n{"tool": "list_dir", "args": {}}\n```'
+        return "done"
+
+    import asyncio
+    events = asyncio.run(_collect("x", tools, fake,
+                                  HarnessConfig(max_steps=6, max_repeats=5)))
+    tool_events = [e for e in events if e["type"] == "tool"]
+    assert tool_events[0]["repeat"] == 0
+    assert tool_events[1]["repeat"] == 2
 
 
 def test_compaction_summarises_old_results():

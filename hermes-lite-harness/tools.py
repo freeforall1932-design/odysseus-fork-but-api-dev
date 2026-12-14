@@ -61,8 +61,9 @@ def _ok(output: str = "", **extra) -> Dict[str, Any]:
     return {"ok": True, "output": output[:MAX_OUTPUT_CHARS], "error": "", **extra}
 
 
-def _err(message: str) -> Dict[str, Any]:
-    return {"ok": False, "output": "", "error": message[:500]}
+def _err(message: str, **extra: Any) -> Dict[str, Any]:
+    """Failure as data — the loop always continues with this in context."""
+    return {"ok": False, "output": "", "error": message[:500], **extra}
 
 
 class WorkspaceTools:
@@ -196,10 +197,87 @@ class WorkspaceTools:
             return _err(f"tool failed ({type(exc).__name__})")
 
     async def dispatch_async(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Async wrapper — file tools are fast; run_cmd goes to a thread."""
-        if name == "run_cmd":
-            return await asyncio.to_thread(self.dispatch, name, args)
-        return self.dispatch(name, args)
+        """Async wrapper — file tools are fast; run_cmd goes to a thread.
+
+        The thread hop is what makes the timeout enforceable: a wedged command
+        cannot block the event loop, and ``asyncio.wait_for`` turns it into a
+        normal ``{"ok": false}`` result the model can read.
+        """
+        # The outer ceiling applies to every tool (a wedged read on a network
+        # share counts too), not just run_cmd.
+        try:
+            if name == "run_cmd":
+                return await asyncio.wait_for(
+                    asyncio.to_thread(self.dispatch, name, args),
+                    timeout=_outer_timeout(args),
+                )
+            return await asyncio.wait_for(
+                asyncio.to_thread(self.dispatch, name, args),
+                timeout=_outer_timeout(args),
+            )
+        except asyncio.TimeoutError:
+            limit = int(_outer_timeout(args))
+            return _err(f"{name} timed out after {limit}s", timeout=True)
+
+
+def _outer_timeout(args: Dict[str, Any]) -> float:
+    """Ceiling for the thread hop.
+
+    A command that asked for its own timeout gets that budget plus slack;
+    anything else gets a small fixed ceiling so a wedged file tool cannot hang
+    the loop for the full command timeout.
+    """
+    raw = (args or {}).get("timeout")
+    try:
+        requested = int(raw) if raw else 0
+    except (TypeError, ValueError):
+        requested = 0
+    if requested <= 0:
+        return 5.0
+    return max(1, min(requested, 120)) + 5.0
+
+
+#: Failures worth one immediate retry: the command never really ran, or the
+#: workspace was briefly locked (Windows file locks, a concurrent writer).
+_TRANSIENT_MARKERS = (
+    "timed out",
+    "timeout",
+    "resource temporarily unavailable",
+    "text file busy",
+    "permission denied",
+    "being used by another process",
+    "database is locked",
+)
+
+
+def is_transient(result: Dict[str, Any]) -> bool:
+    """True when retrying the same call once could plausibly succeed."""
+    if not isinstance(result, dict) or result.get("ok"):
+        return False
+    if result.get("timeout"):
+        return True
+    text = f"{result.get('error') or ''} {result.get('output') or ''}".lower()
+    return any(marker in text for marker in _TRANSIENT_MARKERS)
+
+
+async def dispatch_with_retry(tools: "WorkspaceTools", name: str,
+                              args: Dict[str, Any], *, retries: int = 1
+                              ) -> Dict[str, Any]:
+    """Dispatch a tool call, retrying a transient failure once.
+
+    A tool that fails twice returns its error as data: the harness loop keeps
+    going and the model sees the failure in context. ``retries=0`` disables
+    the retry for strict determinism (``HarnessConfig.tool_retries``).
+    """
+    attempts = max(1, int(retries) + 1)
+    result: Dict[str, Any] = _err("tool was never dispatched")
+    for attempt in range(attempts):
+        result = await tools.dispatch_async(name, args)
+        if result.get("ok") or not is_transient(result) or attempt == attempts - 1:
+            return result
+        logger.info("hermes tool %s failed transiently; retrying once", name)
+        await asyncio.sleep(0.2)
+    return result
 
 
 def parse_tool_calls(text: str) -> List[Dict[str, Any]]:

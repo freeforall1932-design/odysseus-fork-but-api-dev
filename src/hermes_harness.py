@@ -25,7 +25,12 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
 
-from src.hermes_tools import TOOL_SCHEMAS, WorkspaceTools, parse_tool_calls
+from src.hermes_tools import (
+    TOOL_SCHEMAS,
+    WorkspaceTools,
+    dispatch_with_retry,
+    parse_tool_calls,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +52,11 @@ class HarnessConfig:
     group: str = "hermes-tier-c"   # fast tool-calling tier by default
     temperature: float = 0.3
     max_tokens: int = 2000
+    #: Extra attempts for a transient tool failure (0 = no retry).
+    tool_retries: int = 1
+    #: Stop when the model repeats the same tool call this many times in a row
+    #: (same name *and* same arguments) — it is looping, not working.
+    max_repeats: int = 2
 
 
 @dataclass
@@ -55,6 +65,8 @@ class HarnessState:
     steps: int = 0
     tool_calls: int = 0
     compactions: int = 0
+    last_call: str = ""        # signature of the previous tool call
+    repeat_streak: int = 0     # how many times in a row it repeated
     done: bool = False
     final: str = ""
 
@@ -91,6 +103,17 @@ def _tool_result_message(name: str, result: Dict[str, Any]) -> Dict[str, str]:
     payload = {"tool": name, "ok": result.get("ok", False),
                "output": result.get("output", ""), "error": result.get("error", "")}
     return {"role": "user", "content": f"Tool result ({name}):\n{json.dumps(payload)[:8000]}"}
+
+
+def _call_signature(call: Dict[str, Any]) -> str:
+    """Stable identity of a tool call: name + canonical arguments."""
+    import json
+
+    try:
+        args = json.dumps(call.get("args") or {}, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        args = str(call.get("args"))
+    return f"{call.get('name')}::{args}"
 
 
 async def run_harness(task: str, tools: WorkspaceTools, call: CallFn,
@@ -136,11 +159,31 @@ async def run_harness(task: str, tools: WorkspaceTools, call: CallFn,
         # max_parallel_subagents=1: exactly one tool call per turn.
         first = calls[0]
         state.tool_calls += 1
-        result = await tools.dispatch_async(first["name"], first["args"])
+        signature = _call_signature(first)
+        state.repeat_streak = (state.repeat_streak + 1
+                               if signature == state.last_call else 1)
+        state.last_call = signature
+        result = await dispatch_with_retry(tools, first["name"], first["args"],
+                                           retries=cfg.tool_retries)
         yield {"type": "tool", "name": first["name"], "ok": result.get("ok", False),
-               "error": result.get("error", ""), "output": str(result.get("output", ""))[:2000]}
+               "error": result.get("error", ""),
+               "output": str(result.get("output", ""))[:2000],
+               "repeat": state.repeat_streak if state.repeat_streak > 1 else 0}
         state.messages.append({"role": "assistant", "content": text[:4000]})
         state.messages.append(_tool_result_message(first["name"], result))
+
+        # No-progress guard: the same call twice running means the loop is
+        # spinning (wrong path, missing tool, already-done task). Stop and let
+        # the model's last reasoning be the answer instead of burning the cap.
+        if cfg.max_repeats > 0 and state.repeat_streak >= cfg.max_repeats:
+            state.done = True
+            state.final = text
+            yield {"type": "done", "steps": state.steps, "tool_calls": state.tool_calls,
+                   "compactions": state.compactions, "final": text,
+                   "stopped": "no_progress",
+                   "detail": (f"{first['name']} was called {state.repeat_streak} times "
+                              "in a row with identical arguments.")}
+            return
 
     yield {"type": "error",
            "message": f"Stopped after {state.steps} steps / {state.tool_calls} tool calls (cap reached)."}

@@ -155,15 +155,28 @@ turns the whole thing off.
 `GET /api/hermes/status` reports both halves: `pacers` (harness) and
 `app_pacing` (chat path), with the paced hosts and the `:free` daily cap.
 
-## Why tools/MCP stopped failing
+## Why tools/MCP stopped failing (Track E5)
 
 1. **Pacing before dispatch** — the loop can never put two requests on one
    key at once, and `:free` caps refuse before a 429 burns quota.
 2. **Failures are data** — a failing tool/MCP/request returns
    `{"ok": false}` and the loop continues with the error in context.
-3. **Compaction** — old tool results summarise instead of growing the
+3. **Timeout, then one retry, then a visible error** — every harness tool runs
+   behind `asyncio.wait_for` on its thread hop, so a wedged read or command
+   returns `{"ok": false, "timeout": true}` instead of blocking the loop.
+   `dispatch_with_retry` retries only *transient* failures once (permission
+   denied, resource busy, Windows file locks, timeout) and never a permanent
+   one. On the app side, `ODYSSEUS_MCP_CALL_TIMEOUT_S` (default 60 s) bounds
+   every non-browser MCP call; a hung server is disconnected so the next call
+   reconnects, and the failure is tagged `mcp_timeout`.
+4. **Compaction** — old tool results summarise instead of growing the
    transcript until the model chokes.
-4. **Caps** — `max_steps` / `max_tool_calls` bound a runaway model.
+5. **Caps** — `max_steps` / `max_tool_calls` bound a runaway model.
+6. **No-progress detector** — the same tool called with the same canonical
+   arguments twice in a row means the loop is spinning. The run stops with
+   `stopped: "no_progress"` and the model's last reasoning instead of burning
+   the step cap. `HarnessConfig.max_repeats` defaults to 2 (`0` disables);
+   tool events carry a `repeat` count so the pane can show it.
 
 ## Test
 
@@ -175,5 +188,5 @@ python -m pytest tests/test_hermes_pacer.py tests/test_hermes_models.py \
   tests/test_agent_team.py tests/test_hermes_router.py \
   tests/test_hermes_router_e2e.py tests/test_hermes_routes.py \
   tests/test_hermes_standalone_twin.py tests/test_llm_pacing.py \
-  tests/test_llm_core_pacing_wiring.py -q
+  tests/test_llm_core_pacing_wiring.py tests/test_mcp_call_timeout.py -q
 ```

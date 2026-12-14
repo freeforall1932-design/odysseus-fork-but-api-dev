@@ -30,6 +30,31 @@ def browser_mcp_call_timeout() -> float:
         return 90.0
     return value if value > 0 else 90.0
 
+
+def mcp_call_timeout() -> float:
+    """Upper bound for one non-browser MCP tool call, in seconds (Track E5).
+
+    A third-party MCP server that hangs must not wedge the agent loop: the
+    call is abandoned at this ceiling and returned to the model as an error.
+    """
+    try:
+        value = float(os.environ.get("ODYSSEUS_MCP_CALL_TIMEOUT_S", "60"))
+    except ValueError:
+        return 60.0
+    return value if value > 0 else 60.0
+
+
+_MCP_TRANSIENT_MARKERS = (
+    "timed out", "timeout", "connection closed", "broken pipe",
+    "connection reset", "not connected", "eof", "temporarily unavailable",
+)
+
+
+def mcp_failure_is_transient(error: str) -> bool:
+    """True when a failed MCP call may succeed after a reconnect + retry."""
+    text = (error or "").lower()
+    return any(marker in text for marker in _MCP_TRANSIENT_MARKERS)
+
 def _format_mcp_connection_error(name: str, command: str = "", args: Optional[List[str]] = None, error: Exception = None) -> str:
     """Return a user-actionable MCP connection error message."""
     args = args or []
@@ -680,7 +705,28 @@ class McpManager:
                         ),
                         "exit_code": 1,
                     }
-            result = await self._do_call(session, tool_name, arguments)
+            # Track E5: every other MCP server gets a ceiling too. A hung
+            # third-party server returns a model-readable error instead of
+            # holding the turn open forever.
+            timeout_s = mcp_call_timeout()
+            try:
+                result = await asyncio.wait_for(
+                    self._do_call(session, tool_name, arguments), timeout=timeout_s)
+            except asyncio.TimeoutError:
+                # A timed-out stdio server is usually wedged; drop the session
+                # so the next attempt starts clean instead of reusing a
+                # half-dead pipe.
+                logger.warning("MCP call %s timed out after %ss", qualified_name, timeout_s)
+                try:
+                    await self.disconnect_server(server_id)
+                except Exception:
+                    logger.debug("MCP disconnect after timeout failed for %s", server_id)
+                return {
+                    "error": f"MCP call {qualified_name} timed out after {timeout_s:g}s. "
+                             "The server was disconnected; it will reconnect on next use.",
+                    "exit_code": 1,
+                    "failure_kind": "mcp_timeout",
+                }
         except Exception as e:
             # Auto-reconnect for builtin servers whose subprocess may have died
             if bound_backend is None and self.is_builtin(server_id):
@@ -690,7 +736,15 @@ class McpManager:
                     session = self._sessions.get(server_id)
                     if session:
                         try:
-                            result = await self._do_call(session, tool_name, arguments)
+                            result = await asyncio.wait_for(
+                                self._do_call(session, tool_name, arguments),
+                                timeout=mcp_call_timeout())
+                        except asyncio.TimeoutError:
+                            return {
+                                "error": f"MCP call {qualified_name} timed out after reconnect.",
+                                "exit_code": 1,
+                                "failure_kind": "mcp_timeout",
+                            }
                         except Exception as e2:
                             logger.error(f"MCP tool call failed after reconnect: {qualified_name}: {e2}")
                             return {"error": str(e2), "exit_code": 1}

@@ -622,6 +622,12 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
         "Upper bound in seconds for one browser MCP tool call. A call that exceeds "
         "it fails without being retried.",
     ),
+    "ODYSSEUS_MCP_CALL_TIMEOUT_S": (
+        "Agent loop and tool execution", USER,
+        "Upper bound in seconds for one non-browser MCP tool call (default 60). "
+        "A hung server is disconnected and the call returns an error instead of "
+        "wedging the agent loop.",
+    ),
     "ODYSSEUS_BROWSER_MCP_REQUIRE_CACHE": (
         "Browser automation", USER,
         "Truthy refuses to start the browser MCP server unless its npm package is "

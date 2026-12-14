@@ -292,11 +292,13 @@ sized for one sitting.
 - [x] Node tests for the pure event → row helpers (`hermesStepRow`, `hermesRunState`, `hermesBudgetText`, `hermesStatusText`); `node --check`; SW cache bumped (`v1201`) so the pane ships.
 - [ ] Still open: a workspace picker in the pane (`ODYSSEUS_WORKSPACE_DEFAULT` is the server default today) and a per-key pacing table (in-window count, next dispatch) — needs an endpoint that takes an endpoint id, not just the registry dump.
 
-**E5 — Tool/MCP resilience (the original "tools keep failing" complaint)** · M · `src/hermes_tools.py`, `src/hermes_harness.py`
-- [ ] A failing tool/MCP call must return `{"ok": false}` and continue (already true in the harness) — extend the same contract to the app's MCP servers and note which ones are retryable.
-- [ ] Timeout + one retry per tool call, then a model-visible error, so a hung MCP server cannot wedge the loop.
-- [ ] Tool-call budget per step and a "no progress" detector (same tool + same args twice → stop with a note).
-- [ ] Tests: hung tool times out, retry once, loop continues; repeated identical call stops.
+**E5 — Tool/MCP resilience (the original "tools keep failing" complaint)** · M · `src/hermes_tools.py`, `src/hermes_harness.py`, `src/mcp_manager.py`
+- [x] A failing tool/MCP call returns data and the loop continues. App MCP servers now share the contract: `call_tool` returns `{"error": ..., "exit_code": 1}` on any failure, and a timeout is tagged `failure_kind: "mcp_timeout"`.
+- [x] Timeout + one retry, model-visible error, so a hung tool/server cannot wedge the loop.
+  - Harness tools (`src/hermes_tools.py`): every tool now runs behind `asyncio.wait_for` on its thread hop, so a wedged read or command returns `{"ok": false, "timeout": true}` instead of blocking the loop; `dispatch_with_retry` retries *transient* failures once (`Permission denied`, `resource temporarily unavailable`, `timed out`, Windows file-lock text) and never retries a permanent one (unknown tool, bad args).
+  - MCP servers (`src/mcp_manager.py`): `ODYSSEUS_MCP_CALL_TIMEOUT_S` (default 60 s) bounds every non-browser call — not only Playwright. On timeout the wedged session is disconnected so the next call reconnects; the reconnect path is bounded too.
+- [x] Tool-call budget per step and a "no progress" detector: the same tool + same canonical args twice in a row stops the run with `stopped: "no_progress"` and the model's last reasoning, instead of burning the step cap. `HarnessConfig.max_repeats` (default 2, `0` disables); tool events carry a `repeat` count.
+- [x] Tests: hung tool times out (`test_hermes_tools.py`), retry once / give-up-once / no-retry-on-permanent (`test_hermes_tools.py`), loop continues; repeated identical call stops (`test_hermes_harness.py`); MCP timeout drops the session + transient classifier (`tests/test_mcp_call_timeout.py`).
 
 **E6 — Ops: make setup genuinely zero-touch** · S · `scripts/`, `docs/`
 - [ ] `python scripts/hermes_doctor.py`: prints `.env` key presence (masked), litellm version vs floor, live NIM slug diff, `.venv` health, and the exact next command. Should be the first thing a Windows user runs.
