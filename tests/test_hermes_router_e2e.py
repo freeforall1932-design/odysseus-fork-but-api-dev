@@ -157,3 +157,87 @@ def test_router_enables_native_hard_limits(stub_router):
     described = router.describe()
     assert described["hard_limits"]["pre_call_checks"] == list(PRECALL_CHECKS)
     assert described["hard_limits"]["num_retries"] == 0
+
+
+# --------------------------------------------------------------------------- E1: rpd is a hard limit
+class _AlwaysOK(BaseHTTPRequestHandler):
+    """A stub that always answers 200 and counts dispatches."""
+
+    calls: list = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0) or 0)
+        self.rfile.read(length)
+        _AlwaysOK.calls.append(time.monotonic())
+        body = json.dumps({
+            "id": "stub-rpd", "object": "chat.completion", "created": 0, "model": "stub",
+            "choices": [{"index": 0, "finish_reason": "stop",
+                         "message": {"role": "assistant", "content": "OK"}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        }).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def test_rpd_is_enforced_by_litellm_before_dispatch():
+    """Spending a tiny pre-call rpd budget: the refusal is LiteLLM's, not ours.
+
+    This is the open E1 item. The deployment is given ``rpd: 2`` and the
+    pre-call check ``enforce_model_rate_limits``; the third completion must
+    raise a LiteLLM ``RateLimitError`` mentioning the RPD limit, and the
+    provider stub must never see a third request.
+    """
+    from litellm import Router
+
+    _AlwaysOK.calls = []
+    server = HTTPServer(("127.0.0.1", 0), _AlwaysOK)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    try:
+        router = Router(
+            model_list=[{
+                "model_name": "stub-rpd",
+                "litellm_params": {
+                    "model": "openai/stub-rpd-model",
+                    "api_base": f"http://127.0.0.1:{port}/v1",
+                    "api_key": "sk-test-rpd",
+                    "rpm": 1000,
+                    "rpd": 2,
+                    "daily_reset_time": "00:00",
+                },
+                "model_info": {"id": "stub-rpd-id"},
+            }],
+            fallbacks=[],
+            num_retries=0,
+            optional_pre_call_checks=["enforce_model_rate_limits"],
+        )
+
+        async def spend():
+            out = []
+            for _ in range(3):
+                try:
+                    resp = await router.acompletion(
+                        model="stub-rpd", messages=[{"role": "user", "content": "hi"}])
+                    out.append(("ok", resp.choices[0].message.content))
+                except Exception as exc:  # RateLimitError from the pre-call check
+                    out.append(("error", type(exc).__name__, str(exc)))
+            return out
+
+        results = asyncio.run(spend())
+        assert results[0][0] == "ok" and results[1][0] == "ok"
+        assert results[2][0] == "error"
+        assert "RateLimit" in results[2][1]
+        assert "RPD" in results[2][2] and "limit=2" in results[2][2]
+        # The pre-call refusal happened BEFORE dispatch: only two requests
+        # reached the provider.
+        assert len(_AlwaysOK.calls) == 2
+    finally:
+        server.shutdown()
+        server.server_close()

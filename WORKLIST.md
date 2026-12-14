@@ -270,10 +270,10 @@ sized for one sitting.
 **E1 — Stop duplicating LiteLLM's limit handling; keep only what it cannot do** · M · `src/hermes_models.py`, `src/hermes_router.py`
 - [x] Native limits that are currently *not* used: add `rpd` (50/1,000) + `daily_reset_time: "00:00"` to the OpenRouter `:free` deployments and turn on `optional_pre_call_checks=["enforce_model_rate_limits"]` so `rpm`/`rpd` are **hard** limits, not routing weights. Shipped: `PRECALL_CHECKS` in `src/hermes_router.py`, `rpd`/`daily_reset_time` in `build_deployments()`, surfaced in `describe()["hard_limits"]`; tests in `test_hermes_models.py` + `test_hermes_router_e2e.py`.
 - [ ] Keep the pacer's monotonic min-interval (≥1.60 s NIM, ≥3.40 s `:free`) — LiteLLM has no equivalent — but drop the duplicated `max_parallel`/cooldown logic where the Router already does it.
-- [ ] `max_parallel_requests` queues overflow indefinitely in 1.113.4: add `max_parallel_requests_queue_size` (0 = reject immediately) once the installed version supports it, else keep the pacer's semaphore.
-- [ ] Keep `num_retries=0` explicit on every `:free` deployment (Router default is 2).
+- [ ] `max_parallel_requests` queues overflow indefinitely in 1.113.4: `max_parallel_requests_queue_size` is **not present** in installed litellm 1.113.4 (grep of the package finds no such setting), so the pacer's semaphore stays; revisit when the pin moves.
+- [x] Keep `num_retries=0` explicit on every `:free` deployment (Router default is 2) — `build_deployments()` sets it and `Router(num_retries=0)`.
 - [x] Tests: min-interval spacing (stub e2e), deployment shape (`rpd`/`daily_reset_time`/`num_retries`/`rpm`), and `hard_limits` in `describe()`.
-- [ ] Still open: a test that *spends* the `rpd` budget and asserts the refusal comes from LiteLLM (needs a fake clock or a tiny `rpd` on a stub deployment).
+- [x] The `rpd`-budget test: `test_rpd_is_enforced_by_litellm_before_dispatch` in `tests/test_hermes_router_e2e.py` — a stub deployment with `rpd: 2` + `enforce_model_rate_limits`; the third completion raises LiteLLM's `RateLimitError` ("RPD limit=2") and the provider stub sees only two requests (refusal before dispatch).
 
 **E2 — One orchestrator surface: route the app path through the same laws** · M · `src/llm_core.py`, `src/key_pool.py`
 - [x] The chat/agent path uses `key_pool` cooldowns but no min-interval. Shipped `src/llm_pacing.py` + `_pace_dispatch()` in `llm_core` (non-stream and stream), per key, for hosts with a published limit (OpenRouter `:free`, NVIDIA NIM, Groq). Local/paid hosts are never paced.
