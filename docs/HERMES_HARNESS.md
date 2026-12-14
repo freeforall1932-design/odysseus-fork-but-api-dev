@@ -111,6 +111,26 @@ the chair weighs arguments not counts. The Hermes pacer now protects it:
 `max_parallel_requests=1` per key means a 4-member debate walks keys
 instead of storming one. See `website/providers-auto-council.md`.
 
+## Council: fanout that walks instead of storming (Track E3)
+
+The council (`src/council.py`, `POST /api/council/run`) already made separate
+calls per member; the pacer now governs them:
+
+- **Per-key spacing.** Every council call goes through `llm_core`, so it is
+  paced by `src/llm_pacing.py` (Track E2) — one key never dispatches two
+  members at once, and a 4-member council spread over 4 keys runs in parallel.
+- **Member + chair fallbacks.** A member's answer may nominate `fallbacks`
+  (refs tried in order when the primary fails, is capped, or declines); the
+  chair has `chair_fallbacks`. A 429 or spent `:free` budget on one endpoint
+  no longer costs the council a seat — the event reports `answered_ref` so
+  the UI can show `fallback: <model>`.
+- **"Build my council".** `POST /api/council/build` fills seats from the saved
+  Auto pool: distinct models first (one seat per ref), a non-free/cloud chair,
+  distinct persona per seat, other pool models become seat fallbacks,
+  keep-local is hard, excluded models are never picked, and the response
+  includes the call estimate plus a per-endpoint RPM note. The Council tab
+  has a **Build my council** button that calls it.
+
 ## Where you see it run (Track E4)
 
 Provider hub → **Hermes** tab. It is a thin renderer over `POST /api/hermes/run`:

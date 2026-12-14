@@ -252,3 +252,99 @@ def test_hermes_status_line(tmp_path):
     assert "llm_core fallback" in out["degraded"]
     assert "pacing off" in out["degraded"]
     assert out["empty"] == ""
+
+
+# --------------------------------------------------------------------------- E3: build my council (node)
+def _council_script(tmp_path: Path, body: str) -> str:
+    module = tmp_path / "providerHubCouncil.mjs"
+    module.write_text(_SRC.read_text(encoding="utf-8"), encoding="utf-8")
+    return textwrap.dedent(
+        f"""
+        import {{ councilFromBuild }} from {json.dumps(module.as_uri())};
+        {body}
+        """
+    )
+
+
+@pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
+def test_council_from_build_keeps_only_resolvable_refs(tmp_path):
+    pool = [
+        {"endpoint_id": "or", "model": "meta/llama:free", "label": "Llama"},
+        {"endpoint_id": "loc", "model": "qwen3:4b", "label": "Local"},
+    ]
+    built = {
+        "members": [
+            {"ref": "or::meta/llama:free", "persona": "researcher",
+             "fallbacks": ["loc::qwen3:4b", "ghost::gone", "or::meta/llama:free"]},
+            {"ref": "ghost::gone", "persona": "logician"},
+        ],
+        "chair": "loc::qwen3:4b",
+        "chair_fallbacks": ["ghost::gone", "or::meta/llama:free"],
+        "note": "2 seats.",
+    }
+    out = _run(_council_script(tmp_path, f"""
+        console.log(JSON.stringify(councilFromBuild({json.dumps(built)}, {json.dumps(pool)})));
+    """))
+    assert [m["ref"] for m in out["members"]] == ["or::meta/llama:free"]
+    assert out["members"][0]["fallbacks"] == ["loc::qwen3:4b"]
+    assert out["chair"] == "loc::qwen3:4b"
+    assert out["chairFallbacks"] == ["or::meta/llama:free"]
+    assert out["note"] == "2 seats."
+
+
+@pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
+def test_council_from_build_drops_a_chair_missing_from_the_pool_and_notes_a_single_endpoint(tmp_path):
+    pool = [{"endpoint_id": "or", "model": "meta/llama:free"}]
+    built = {
+        "members": [{"ref": "or::meta/llama:free", "persona": "researcher"}],
+        "chair": "gone::m", "chair_fallbacks": ["gone::n"],
+        "note": "1 seat.",
+        "rpm": {"single_endpoint": True, "note": "All seats are on one endpoint."},
+    }
+    out = _run(_council_script(tmp_path, f"""
+        console.log(JSON.stringify({{
+          built: councilFromBuild({json.dumps(built)}, {json.dumps(pool)}),
+          empty: councilFromBuild(null, {json.dumps(pool)}),
+        }}));
+    """))
+    assert [m["ref"] for m in out["built"]["members"]] == ["or::meta/llama:free"]
+    assert out["built"]["chair"] == ""                    # chair not in the pool
+    assert out["built"]["chairFallbacks"] == []
+    assert "one endpoint" in out["built"]["note"]
+    assert out["empty"]["members"] == [] and out["empty"]["note"] == ""
+
+
+@pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
+def test_council_from_build_note_includes_single_endpoint_warning(tmp_path):
+    pool = [{"endpoint_id": "or", "model": "m"}]
+    built = {"members": [], "chair": "", "note": "1 seat.",
+             "rpm": {"single_endpoint": True, "note": "All seats are on one endpoint."}}
+    out = _run(_council_script(tmp_path, f"""
+        console.log(JSON.stringify(councilFromBuild({json.dumps(built)}, {json.dumps(pool)})));
+    """))
+    assert "one endpoint" in out["note"]
+
+
+def _cost_script(tmp_path: Path, body: str) -> str:
+    module = tmp_path / "providerHubCost.mjs"
+    module.write_text(_SRC.read_text(encoding="utf-8"), encoding="utf-8")
+    return textwrap.dedent(
+        f"""
+        import {{ councilCostText }} from {json.dumps(module.as_uri())};
+        {body}
+        """
+    )
+
+
+@pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
+def test_council_cost_text_says_when_seats_share_one_endpoint(tmp_path):
+    out = _run(_cost_script(tmp_path, """
+        console.log(JSON.stringify({
+          one: councilCostText(5, [{ ref: 'or::a' }, { ref: 'or::b' }]),
+          two: councilCostText(5, [{ ref: 'or::a' }, { ref: 'nv::b' }]),
+          none: councilCostText(5, []),
+        }));
+    """))
+    assert "one endpoint" in out["one"] and "queue" in out["one"]
+    assert "2 endpoints" in out["two"] and "parallel" in out["two"]
+    assert out["none"] == ""

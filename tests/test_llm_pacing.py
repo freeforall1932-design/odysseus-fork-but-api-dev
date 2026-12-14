@@ -123,3 +123,43 @@ def test_model_selector_rewrites_background_openrouter_only(monkeypatch):
     assert llm_pacing.effective_model(OPENROUTER, "x:free", "background") == "x:free"
     assert llm_pacing.effective_model(OPENROUTER, "anthropic/claude-x", "foreground") == "anthropic/claude-x"
     assert llm_pacing.effective_model(NVIDIA, "moonshotai/kimi", "background") == "moonshotai/kimi"
+
+
+# --------------------------------------------------------------------------- E3: fanout spacing
+def test_concurrent_fanout_on_one_key_serialises_by_min_interval():
+    """Four council members on one key are spaced, not fired together.
+
+    The council fans out concurrently (`asyncio.gather`-style). The pacer's
+    min-interval is what turns that burst into a spaced walk on one key — a
+    second member must wait behind the first.
+    """
+    headers = {"Authorization": "Bearer nvapi-fanout-same-key"}
+    started = time.monotonic()
+
+    async def fanout():
+        waits = await asyncio.gather(*[
+            llm_pacing.pace_async(NVIDIA, headers, model="m") for _ in range(4)
+        ])
+        return waits
+
+    waits = asyncio.run(fanout())
+    elapsed = time.monotonic() - started
+    # First dispatch is immediate; the next three wait ~1.6s, ~3.2s, ~4.8s.
+    assert waits[0] == 0.0
+    assert all(w >= 1.5 for w in waits[1:])
+    assert elapsed >= 4.5 and elapsed < 8.0
+
+
+def test_fanout_over_distinct_keys_does_not_wait():
+    """A 4-member council spread over 4 keys runs in parallel."""
+    headers = [{"Authorization": f"Bearer nvapi-fanout-key-{i}"} for i in range(4)]
+    started = time.monotonic()
+
+    async def fanout():
+        return await asyncio.gather(*[
+            llm_pacing.pace_async(NVIDIA, h, model="m") for h in headers
+        ])
+
+    waits = asyncio.run(fanout())
+    assert all(w == 0.0 for w in waits)
+    assert time.monotonic() - started < 0.5

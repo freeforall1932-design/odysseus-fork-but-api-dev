@@ -282,9 +282,9 @@ sized for one sitting.
 - [ ] Still open: surface per-endpoint pacing in the provider hub card (pairs with E4), and decide whether a paced `429` should rotate to another key instead of failing the turn.
 
 **E3 — Council becomes the "council" half of the goal** · M · `src/council.py`, `routes/auto_routes.py`
-- [ ] Wire the pacer + tier chain into council fanout so a 4-member council walks keys/tiers instead of storming one endpoint (the existing `max_parallel_requests=1` claim in `docs/HERMES_HARNESS.md` is advisory today).
-- [ ] Add a one-click **"Build my council"** auto-fill: pick N distinct providers/tiers from `.env`, create the member list, and show the cost in RPM terms before running.
-- [ ] Tests: fanout honours per-key spacing; auto-fill produces distinct members and never picks an excluded model.
+- [x] Council fanout walks keys/tiers instead of storming one endpoint: every call goes through `llm_core` (paced per key by `src/llm_pacing.py`), and each member carries `fallbacks` (plus `chair_fallbacks`) tried in order on failure/cap/refusal — `_safe_call_chain` in `src/council.py`, sanitized server-side in `routes/auto_routes.py`. Member/chair events now carry `answered_ref`; the pane shows "fallback: <model>".
+- [x] One-click **"Build my council"**: `POST /api/council/build` + `src.council.build_council` picks distinct models from the saved Auto pool (non-free/cloud chair, distinct persona per seat, other pool models as fallbacks, keep-local hard, excluded models never picked) and returns the call estimate + a per-endpoint RPM note. Council tab has a **Build my council** button; `councilFromBuild` / `councilCostText` helpers are Node-tested.
+- [x] Tests: fanout spacing per key (`tests/test_llm_pacing.py` — 4 calls on 1 key serialise, 4 keys don't wait); fallback chain + chair fallback + build-my-council (`tests/test_council.py`, `tests/test_provider_and_auto_routes.py`, `tests/test_provider_hub_chatbox_js.py`).
 
 **E4 — Harness run surface in the provider hub** · M · `static/js/providerHub.js`, `routes/hermes_routes.py`
 - [x] The Hermes harness (`POST /api/hermes/run`) had no UI; only the Team tab existed. Shipped a "Hermes" pane: task box, model-tier picker, live step/tool/compact log, running budget line, step + tool caps (and `RunBody` now accepts `max_tool_calls` / `compact_at_chars`).

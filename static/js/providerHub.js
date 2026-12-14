@@ -187,6 +187,41 @@ export function hermesStatusText(status) {
   return parts.join(' · ');
 }
 
+// Track E3 — map a "Build my council" payload onto the pane's member rows.
+// Only refs the pane can still resolve are kept, and the chair comes back only
+// if it is in the pool. Returns {members, chair, chairFallbacks, note}.
+export function councilFromBuild(built, pool) {
+  const refs = new Set((pool || []).map((e) => refOf(e)));
+  const members = [];
+  const seen = new Set();
+  for (const m of (built && built.members) || []) {
+    if (!m || !m.ref || !refs.has(m.ref) || seen.has(m.ref)) continue;
+    seen.add(m.ref);
+    const fallbacks = (m.fallbacks || []).filter((r) => refs.has(r) && r !== m.ref);
+    members.push({ ref: m.ref, persona: m.persona || '', fallbacks });
+  }
+  const chair = built && built.chair && refs.has(built.chair) ? built.chair : '';
+  const chairFallbacks = ((built && built.chair_fallbacks) || []).filter((r) => refs.has(r) && r !== chair);
+  const bits = [];
+  if (built && built.note) bits.push(built.note);
+  if (built && built.rpm && built.rpm.single_endpoint) bits.push(built.rpm.note);
+  return { members, chair, chairFallbacks, note: bits.filter(Boolean).join(' ') };
+}
+
+// Track E3 — one line of RPM cost for a council before it runs. With distinct
+// endpoints the calls spread; with one endpoint they queue behind one key's
+// limit, so the line says so instead of only counting calls.
+export function councilCostText(calls, members) {
+  const refs = (members || []).map((m) => m && m.ref).filter(Boolean);
+  if (!refs.length) return '';
+  const endpoints = new Set(refs.map((r) => r.split('::')[0]));
+  const base = `${calls} call${calls === 1 ? '' : 's'}`;
+  if (endpoints.size === 1) {
+    return `${base} on one endpoint — they queue behind one key's limit (paced per key).`;
+  }
+  return `${base} across ${endpoints.size} endpoints — paced per key, so they can run in parallel.`;
+}
+
 // Chatbox AI returns one catalog spanning several gateway protocols. Group the
 // ticked models the same way the server does, so each gateway becomes its own
 // endpoint (OpenAI-compatible and Anthropic-compatible today).
@@ -901,6 +936,7 @@ const MODES = [['debate', 'Debate: members revise after reading each other'], ['
 function councilPane() {
   let pool = [];
   let members = [];
+  let chairFallbacks = [];
   let abort = null;
   const modeSel = h('select', { class: 'hub-input', 'aria-label': 'Council mode' }, MODES.map(([v, t]) => h('option', { value: v }, t)));
   const rounds = h('select', { class: 'hub-input', 'aria-label': 'Rounds' }, [1, 2, 3].map((n) => h('option', { value: n, ...(n === 2 ? { selected: true } : {}) }, `${n} round${n > 1 ? 's' : ''}`)));
@@ -913,6 +949,7 @@ function councilPane() {
   const question = h('textarea', { class: 'hub-input', placeholder: 'What should the council work on?', 'aria-label': 'Question' });
   const membersBox = h('div', { class: 'hub-members' });
   const addMember = h('button', { class: 'hub-btn', type: 'button' }, 'Add member');
+  const buildBtn = h('button', { class: 'hub-btn', type: 'button', title: 'Pick distinct models from your pool and fill the seats for you' }, 'Build my council');
   const estimate = h('div', { class: 'hub-note' });
   const runBtn = h('button', { class: 'hub-btn primary', type: 'button' }, 'Run council');
   const status = h('div', { class: 'hub-status', role: 'status' });
@@ -949,7 +986,7 @@ function councilPane() {
       if (!members.length) { estimate.textContent = ''; return; }
       try {
         const p = await api('/api/council/plan', { method: 'POST', json: { mode: modeSel.value, members: members.length, rounds: Number(rounds.value) } });
-        estimate.textContent = `About ${p.calls} model calls, roughly ${p.x_single_call}× the tokens of one answer (rough estimate).`;
+        estimate.textContent = `About ${p.calls} model calls, roughly ${p.x_single_call}× the tokens of one answer (rough estimate). ${councilCostText(p.calls, members)}`;
       } catch (_) { estimate.textContent = ''; }
     }, 150);
   }
@@ -965,10 +1002,14 @@ function councilPane() {
     } else if (ev.type === 'draft') {
       addCard(`Worker draft · ${nameOf(ev.ref)}`, ev.text, { open: true, tag: ev.ok ? '' : 'no draft' });
     } else if (ev.type === 'member') {
-      const tag = ev.refused ? 'declined' : (!ev.ok ? `failed${ev.error ? ` (${ev.error})` : ''}` : '');
+      const fellBack = ev.ok && ev.answered_ref && ev.answered_ref !== ev.ref;
+      const tag = ev.refused ? 'declined'
+        : (!ev.ok ? `failed${ev.error ? ` (${ev.error})` : ''}` : (fellBack ? `fallback: ${nameOf(ev.answered_ref)}` : ''));
       addCard(`${ev.name} · round ${ev.round}`, ev.text || '(no answer)', { open: ev.round === 1 && ev.ok, tag });
     } else if (ev.type === 'chair') {
-      const card = addCard('Final answer (chair)', ev.text, { open: true, cls: 'final', tag: ev.refused ? 'declined' : '' });
+      const fellBack = ev.answered_ref && ev.answered_ref !== ev.ref;
+      const tag = ev.refused ? 'declined' : (fellBack ? `fallback: ${nameOf(ev.answered_ref)}` : '');
+      const card = addCard('Final answer (chair)', ev.text, { open: true, cls: 'final', tag });
       const copy = h('button', { class: 'hub-btn', type: 'button' }, 'Copy');
       copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(ev.text); copy.textContent = 'Copied'; } catch (_) { copy.textContent = 'Copy failed'; } });
       card.append(copy);
@@ -988,7 +1029,9 @@ function councilPane() {
     if (modeSel.value === 'verify' && !workerSel.value) { say('Verify mode needs a worker model.', 'err'); return; }
     out.textContent = ''; say('Running…');
     abort = new AbortController(); runBtn.textContent = 'Stop';
-    const body = { question: q, mode: modeSel.value, members: members.map((m) => ({ ref: m.ref, persona: m.persona || undefined })), chair: chairSel.value,
+    const body = { question: q, mode: modeSel.value,
+      members: members.map((m) => ({ ref: m.ref, persona: m.persona || undefined, fallbacks: m.fallbacks || [] })),
+      chair: chairSel.value, chair_fallbacks: chairFallbacks,
       rounds: Number(rounds.value), worker: modeSel.value === 'verify' ? workerSel.value : '', skill: skillSel.value, skill_scope: scopeSel.value, keep_local: keepLocal.checked };
     try {
       const res = await fetch('/api/council/run', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: abort.signal });
@@ -1004,6 +1047,23 @@ function councilPane() {
     finally { abort = null; runBtn.textContent = 'Run council'; }
   }
 
+  async function buildCouncil() {
+    buildBtn.disabled = true;
+    try {
+      const built = await api('/api/council/build', { method: 'POST', json: {
+        members: Math.max(1, members.length || 4), mode: modeSel.value,
+        rounds: Number(rounds.value), keep_local: keepLocal.checked } });
+      const applied = councilFromBuild(built, pool);
+      if (!applied.members.length) { say('The pool has no usable model for a council yet. Connect a provider first.', 'err'); return; }
+      members = applied.members;
+      if (applied.chair) chairSel.value = applied.chair;
+      chairFallbacks = applied.chairFallbacks;
+      renderMembers(); refreshEstimate();
+      say(applied.note || `Built ${members.length} seats.`, 'ok');
+    } catch (err) { say(err.message, 'err'); } finally { buildBtn.disabled = false; }
+  }
+
+  buildBtn.addEventListener('click', buildCouncil);
   modeSel.addEventListener('change', () => { workerRow.classList.toggle('hidden', modeSel.value !== 'verify'); rounds.classList.toggle('hidden', modeSel.value !== 'debate'); refreshEstimate(); });
   rounds.addEventListener('change', refreshEstimate);
   addMember.addEventListener('click', () => { if (pool.length) { members.push({ ref: refOf(pool[members.length % pool.length]), persona: '' }); renderMembers(); refreshEstimate(); } });
@@ -1011,7 +1071,7 @@ function councilPane() {
 
   const el = h('section', { class: 'hub-pane hidden', dataset: { pane: 'council' } },
     h('div', { class: 'hub-note' }, 'A council is separate calls, not one mind: each member is its own request, and the app pastes their answers into each other’s next prompt. The same model can sit in several seats, each with a different persona.'),
-    h('div', { class: 'hub-label' }, 'Members'), membersBox, h('div', { class: 'hub-inline' }, addMember),
+    h('div', { class: 'hub-label' }, 'Members'), membersBox, h('div', { class: 'hub-inline' }, addMember, buildBtn),
     h('div', { class: 'hub-inline' }, modeSel, rounds), workerRow,
     h('div', { class: 'hub-row' }, h('label', {}, 'Chair (writes the final answer; does not vote)'), chairSel),
     h('div', { class: 'hub-inline' }, skillSel, scopeSel, h('label', {}, keepLocal, ' Keep-local: offline models only')),
