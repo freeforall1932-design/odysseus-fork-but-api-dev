@@ -13,8 +13,15 @@ Hermes app unusable (RPM storms, failing tools/requests/MCP).
 
 ## Runtime
 
-- **Windows 11, Python 3.11+** (all inference via external APIs; no local
-  multi-billion-parameter weights on the 4 GB RTX 3050 Ti GPU).
+- **Windows 11, Python 3.11+** — for the full dependency set use **Python
+  3.11.5+** (or 3.12): `soupsieve>=4.0.0` (the Soup Sieve advisory floor in
+  `requirements.txt`) requires 3.11.5+. All inference goes through external
+  APIs; no local multi-billion-parameter weights on the 4 GB RTX 3050 Ti GPU.
+- **Zero-touch first run:** `python scripts/hermes_doctor.py` prints masked
+  key presence, the litellm version vs the security pin, the pacing the app
+  will apply, the live NIM slug check (skippable with `--offline`), environment
+  health, and the one exact next command. Exit code 0 = ready, 1 = blocking.
+  `--json` gives the same result machine-readable (Track E6).
 - **Security pin:** `litellm>=1.100.4`. Never the compromised 2026-03-24
   releases `1.82.7`/`1.82.8`, and not the mandated `1.82.9` floor either —
   it still admits 20 published litellm advisories (4 critical). `1.100.4`

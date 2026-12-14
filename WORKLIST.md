@@ -301,9 +301,9 @@ sized for one sitting.
 - [x] Tests: hung tool times out (`test_hermes_tools.py`), retry once / give-up-once / no-retry-on-permanent (`test_hermes_tools.py`), loop continues; repeated identical call stops (`test_hermes_harness.py`); MCP timeout drops the session + transient classifier (`tests/test_mcp_call_timeout.py`).
 
 **E6 — Ops: make setup genuinely zero-touch** · S · `scripts/`, `docs/`
-- [ ] `python scripts/hermes_doctor.py`: prints `.env` key presence (masked), litellm version vs floor, live NIM slug diff, `.venv` health, and the exact next command. Should be the first thing a Windows user runs.
-- [ ] `pip-audit (advisory)` CI job has been red on every run of this branch: `pip-audit -r requirements.txt --strict` fails inside its own resolution step. Diagnose and either fix the invocation or make the job fail on findings only.
-- [ ] Note the safe version pairing (litellm 1.113.4 + Python 3.11.5+) in the setup docs.
+- [x] `python scripts/hermes_doctor.py`: prints masked `.env` key presence, litellm version vs the floor, pacing the app will apply, live NIM slug check (`--offline` skips it), `.venv`/environment health, and the exact next command; `--json` for machines; exit 0 ready / 1 blocking. Tests: `tests/test_hermes_doctor.py` (7).
+- [x] `pip-audit (advisory)` CI job: diagnosed. The failure was pip-audit 2.10.0's own dry-run resolver creating a throwaway venv on the runner interpreter, where `soupsieve>=4.0.0` (3.11.5+ wheel) cannot resolve; `--strict` turned that dependency-collection error into a failure with zero findings. `.github/workflows/dependency-review.yml` now runs `pip-audit -r <file>` without `--strict` for all four invocations, so real findings still fail the job (exit 1) and only a collection error degrades to a warning.
+- [x] Safe version pairing documented in `docs/HERMES_HARNESS.md`: litellm ≥ 1.100.4 (shipped 1.113.4) + Python 3.11.5+ (the `soupsieve>=4.0.0` floor).
 
 **E7 — Reference-project intake (link-only, no vendoring)** · S each · `docs/REFERENCE_PROJECTS.md`
 - [x] `universal-modder` — **integration plan written** (requested 2026-12-14): `docs/UNIVERSAL_MODDER_PLAN.md` (4 phases: recon inventory → reversible patching → MCP-first RE/asset gen → skill pack + agent-team preset). Implementation stays open until approved.
