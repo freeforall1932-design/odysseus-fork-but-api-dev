@@ -12,6 +12,8 @@
   <a href="website/providers-auto-council.md">Providers / Auto / Council</a> ·
   <a href="docs/CHATBOX_AI.md">Chatbox AI</a> ·
   <a href="docs/KEY_POOL.md">Key rotation</a> ·
+  <a href="docs/HERMES_HARNESS.md">Hermes harness</a> ·
+  <a href="docs/AGENT_TEAM.md">Agent team</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="ROADMAP.md">Roadmap</a>
 </p>
@@ -56,6 +58,10 @@ Native installs, GPU notes, Windows/macOS instructions, HTTPS, and configuration
 - **Bring your own keys** — provider onboarding, Chatbox AI license keys, Auto routing and a
   Council of models; an endpoint can hold a whole pool of keys and rotate to the next one when a
   key is rate-limited or out of quota, continuing the same answer mid-sentence.
+- **Hermes harness + Agent team** — paced multi-API orchestrator (NVIDIA NIM 38 RPM / OpenRouter
+  `:free` 18 RPM, `num_retries=0`, auto-fill from `.env`) with a ReAct tool loop and an
+  architect → implementer → reviewer team over one shared brief. See
+  [`docs/HERMES_HARNESS.md`](docs/HERMES_HARNESS.md) and [`docs/AGENT_TEAM.md`](docs/AGENT_TEAM.md).
 - **Cookbook** — hardware-aware model recommendations, downloads, and serving.
 - **Deep Research** — multi-step web research with source reading and report generation.
 - **Compare** — blind side-by-side model testing and synthesis.

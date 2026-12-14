@@ -884,6 +884,12 @@ app.include_router(setup_provider_routes())
 from routes.auto_routes import setup_auto_routes
 app.include_router(setup_auto_routes(skills_manager))
 
+# Hermes Lite harness (paced multi-API orchestrator) + in-app agent team.
+from routes.hermes_routes import setup_hermes_routes
+app.include_router(setup_hermes_routes())
+from routes.team_routes import setup_team_routes
+app.include_router(setup_team_routes())
+
 # GitHub Copilot device-flow login
 from routes.copilot_routes import setup_copilot_routes
 app.include_router(setup_copilot_routes())

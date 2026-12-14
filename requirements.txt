@@ -63,3 +63,8 @@ croniter
 # create_engine() and raises ModuleNotFoundError if missing. -binary avoids
 # needing libpq-dev/pg_config on the host/image to compile it.
 psycopg2-binary
+# Hermes Lite harness (src/hermes_*.py): LiteLLM Router embedded in-process.
+# Security pin: >=1.82.9 — explicitly avoid compromised 2026-03-24 PyPI
+# releases 1.82.7 and 1.82.8. The harness degrades to llm_core when absent.
+litellm>=1.82.9
+rich

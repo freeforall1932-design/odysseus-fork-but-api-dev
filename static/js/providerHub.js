@@ -67,6 +67,50 @@ export function mergePool(existing, additions, max = 60) {
 
 export const refOf = (e) => `${e.endpoint_id}::${e.model}`;
 
+// Team tab (Track A6): pure helpers, exported for tests.
+export const TEAM_ROLES = [
+  { key: 'architect', label: 'Architect' },
+  { key: 'implementer', label: 'Implementer' },
+  { key: 'reviewer', label: 'Reviewer' },
+];
+
+export function teamRoleLabel(key) {
+  const role = TEAM_ROLES.find((r) => r.key === key);
+  return role ? role.label : String(key || '');
+}
+
+export function teamEventState(events, ev) {
+  const state = { roles: {}, merged: '', status: '', round: 0, maxRounds: 0, used: 0, limit: 0, verdict: '' };
+  const apply = (e) => {
+    if (!e) return;
+    if (e.type === 'start') { state.used = e.calls || state.used; state.limit = e.max_calls || state.limit; state.maxRounds = e.max_revisions || state.maxRounds; }
+    else if (e.type === 'role_done') state.roles[e.role] = e.text || '';
+    else if (e.type === 'role_failed') { state.roles[e.role] = `Failed: ${e.message || ''}`; state.status = 'failed'; }
+    else if (e.type === 'revision') { state.round = e.round || 0; state.maxRounds = e.max_rounds || state.maxRounds; }
+    else if (e.type === 'budget') { state.status = 'budget'; state.used = e.used || state.used; state.limit = e.limit || state.limit; }
+    else if (e.type === 'done') {
+      state.merged = e.merged || ''; state.status = e.stopped === 'budget' ? 'budget' : 'done';
+      state.verdict = e.verdict || ''; state.used = e.calls || state.used; state.limit = e.limit || state.limit;
+      state.round = e.revisions || state.round;
+    } else if (e.type === 'error') state.status = `error: ${e.message || ''}`;
+    if (e.used) state.used = e.used;
+  };
+  for (const e of events || []) apply(e);
+  apply(ev);
+  return state;
+}
+
+// A7 — one compact line for the run's budget/verdict, or '' when nothing to say.
+export function teamBudgetLine(state) {
+  if (!state) return '';
+  const parts = [];
+  if (state.limit) parts.push(`calls ${state.used || 0}/${state.limit}`);
+  if (state.round) parts.push(`revision ${state.round}${state.maxRounds ? `/${state.maxRounds}` : ''}`);
+  if (state.verdict) parts.push(state.verdict);
+  if (state.status === 'budget') parts.push('stopped at call cap');
+  return parts.join(' · ');
+}
+
 // Chatbox AI returns one catalog spanning several gateway protocols. Group the
 // ticked models the same way the server does, so each gateway becomes its own
 // endpoint (OpenAI-compatible and Anthropic-compatible today).
@@ -929,13 +973,117 @@ function councilPane() {
   };
 }
 
+// --------------------------------------------------------------------------- Team tab (Track A6)
+function teamPane() {
+  let roles = TEAM_ROLES.map((r) => ({ ...r, enabled: true }));
+  let abort = null;
+  const task = h('textarea', { class: 'hub-input', placeholder: 'What should the team build?', 'aria-label': 'Team task' });
+  const rolesBox = h('div', { class: 'hub-members' });
+  const runBtn = h('button', { class: 'hub-btn primary', type: 'button' }, 'Run team');
+  const status = h('div', { class: 'hub-status', role: 'status' });
+  const out = h('div', { class: 'hub-out' });
+  const say = (text, cls = '') => { status.textContent = text; status.className = `hub-status ${cls}`.trim(); };
+
+  function renderRoles() {
+    rolesBox.textContent = '';
+    roles.forEach((r) => {
+      const box = h('input', { type: 'checkbox', checked: r.enabled, 'aria-label': `Role ${r.label}` });
+      box.addEventListener('change', () => { r.enabled = box.checked; });
+      rolesBox.append(h('div', { class: 'hub-inline' }, h('label', {}, box, ` ${r.label}`)));
+    });
+  }
+
+  function addCard(title, text, { open = false } = {}) {
+    const card = h('details', { class: 'hub-card', ...(open ? { open: true } : {}) }, h('summary', {}, title), h('pre', { class: 'hub-pre' }, text || ''));
+    out.append(card); return card;
+  }
+
+  let budget = { used: 0, limit: 0, round: 0, maxRounds: 0, verdict: '' };
+  const budgetLine = () => { const line = teamBudgetLine({ ...budget, status: '' }); status.dataset.budget = line; return line; };
+
+  function onEvent(ev) {
+    if (ev.type === 'start') {
+      budget = { used: 0, limit: ev.max_calls || 0, round: 0, maxRounds: ev.max_revisions || 0, verdict: '' };
+      say(`Running ${ev.roles.length} roles…`);
+    } else if (ev.type === 'role_start') {
+      if (ev.used) budget.used = ev.used;
+      if (ev.limit) budget.limit = ev.limit;
+      if (ev.revision) budget.round = ev.revision;
+    } else if (ev.type === 'role_done') {
+      const title = ev.revision ? `${teamRoleLabel(ev.role)} · revision ${ev.revision}` : teamRoleLabel(ev.role);
+      addCard(title, ev.text, { open: true });
+    } else if (ev.type === 'revision') {
+      budget.round = ev.round || budget.round;
+      budget.maxRounds = ev.max_rounds || budget.maxRounds;
+      say(`Reviewer asked for changes — revision ${ev.round}/${ev.max_rounds}…`);
+    } else if (ev.type === 'budget') {
+      budget.used = ev.used || budget.used; budget.limit = ev.limit || budget.limit;
+      say(ev.message || 'Call cap reached.', 'warn');
+    } else if (ev.type === 'role_failed') say(ev.message, 'err');
+    else if (ev.type === 'done') {
+      budget.used = ev.calls || budget.used; budget.limit = ev.limit || budget.limit;
+      budget.round = ev.revisions || budget.round; budget.verdict = ev.verdict || '';
+      const card = addCard('Merged result', ev.merged, { open: true, cls: 'final' });
+      const copy = h('button', { class: 'hub-btn', type: 'button' }, 'Copy');
+      copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(ev.merged); copy.textContent = 'Copied'; } catch (_) { copy.textContent = 'Copy failed'; } });
+      card.append(copy);
+      say(`Done${ev.verdict ? ` · ${ev.verdict}` : ''}${ev.stopped === 'budget' ? ' (call cap)' : ''}.`, 'ok');
+    } else if (ev.type === 'error') say(ev.message, 'err');
+    if (ev.used || ev.limit) budgetLine();
+  }
+
+  async function run() {
+    if (abort) { abort.abort(); return; }
+    const q = task.value.trim();
+    if (!q) { say('Type a task first.', 'err'); return; }
+    const picked = roles.filter((r) => r.enabled).map((r) => r.key);
+    if (!picked.length) { say('Pick at least one role.', 'err'); return; }
+    out.textContent = ''; say('Running…');
+    abort = new AbortController(); runBtn.textContent = 'Stop';
+    try {
+      const res = await fetch('/api/team/run', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task: q, roles: picked }), signal: abort.signal });
+      if (!res.ok) { let d = null; try { d = await res.json(); } catch (_) { /* no body */ } throw new Error(typeof (d && d.detail) === 'string' ? d.detail : `HTTP ${res.status}`); }
+      const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const parsed = parseSseChunk(buf, dec.decode(value, { stream: true }));
+        buf = parsed.rest; parsed.events.forEach(onEvent);
+      }
+    } catch (err) { if (err.name === 'AbortError') say('Stopped.'); else say(err.message, 'err'); }
+    finally { abort = null; runBtn.textContent = 'Run team'; }
+  }
+
+  runBtn.addEventListener('click', run);
+  renderRoles();
+
+  const el = h('section', { class: 'hub-pane hidden', dataset: { pane: 'team' } },
+    h('div', { class: 'hub-note' }, 'The team runs architect → implementer → reviewer over one shared brief, with every artifact saved to memory. A REVISE verdict sends the work back to the implementer for up to two rounds; the run stops at its call cap and tells you why.'),
+    h('div', { class: 'hub-label' }, 'Roles'), rolesBox,
+    task, h('div', { class: 'hub-inline' }, runBtn), status, out);
+
+  return {
+    el,
+    onHide() { if (abort) abort.abort(); },
+    async onShow() {
+      try {
+        const d = await api('/api/team/roles');
+        if (Array.isArray(d.roles) && d.roles.length) {
+          roles = d.roles.map((r) => ({ key: r.key, label: r.label, enabled: true }));
+          renderRoles();
+        }
+      } catch (_) { /* roles are optional; defaults already shown */ }
+    },
+  };
+}
+
 // --------------------------------------------------------------------------- hub shell
 let hub = null;
 function ensureHub() {
   if (hub) return hub;
   injectCss();
-  const panes = { connect: connectPane(), auto: autoPane(), council: councilPane() };
-  const titles = { connect: 'Connect', auto: 'Auto pool', council: 'Council' };
+  const panes = { connect: connectPane(), auto: autoPane(), council: councilPane(), team: teamPane() };
+  const titles = { connect: 'Connect', auto: 'Auto pool', council: 'Council', team: 'Team' };
   const btns = {};
   const root = h('div', { id: 'hub-modal', class: 'modal hidden' });
   const close = () => {
@@ -948,7 +1096,7 @@ function ensureHub() {
   }
   for (const id of Object.keys(panes)) btns[id] = h('button', { class: 'hub-tab', type: 'button', role: 'tab', dataset: { tab: id }, onclick: () => show(id) }, titles[id]);
   root.append(h('div', { class: 'modal-content hub-content', role: 'dialog', 'aria-label': 'Providers, Auto and Council', style: 'background:var(--bg)' },
-    h('div', { class: 'modal-header' }, h('h4', {}, 'Providers · Auto · Council'), h('button', { class: 'close-btn', type: 'button', 'aria-label': 'Close', onclick: close }, '✖')),
+    h('div', { class: 'modal-header' }, h('h4', {}, 'Providers · Auto · Council · Team'), h('button', { class: 'close-btn', type: 'button', 'aria-label': 'Close', onclick: close }, '✖')),
     h('div', { class: 'hub-tabs', role: 'tablist' }, Object.values(btns)),
     h('div', { class: 'modal-body hub-body' }, Object.values(panes).map((p) => p.el))));
   root.addEventListener('click', (e) => { if (e.target === root) close(); });
@@ -977,8 +1125,10 @@ function mountPickerControls() {
   poolBtn.addEventListener('click', (e) => { e.stopPropagation(); ensureHub().open('auto'); });
   const councilBtn = h('button', { type: 'button', class: 'hub-btn', title: 'Open the council' }, 'Council');
   councilBtn.addEventListener('click', (e) => { e.stopPropagation(); ensureHub().open('council'); });
+  const teamBtn = h('button', { type: 'button', class: 'hub-btn', title: 'Open the agent team' }, 'Team');
+  teamBtn.addEventListener('click', (e) => { e.stopPropagation(); ensureHub().open('team'); });
   const row = h('div', { class: 'hub-inline', style: 'padding:6px 10px;border-bottom:1px solid var(--border);font-size:.85em', dataset: { hubMounted: '1' } },
-    h('label', { title: 'Let the router pick a model for each message' }, enabled, ' Auto'), h('label', { title: 'Offline models only' }, keep, ' Keep local'), poolBtn, councilBtn);
+    h('label', { title: 'Let the router pick a model for each message' }, enabled, ' Auto'), h('label', { title: 'Offline models only' }, keep, ' Keep local'), poolBtn, councilBtn, teamBtn);
   if (list) list.insertAdjacentElement('beforebegin', row); else menu.append(row);
 }
 

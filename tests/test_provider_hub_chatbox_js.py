@@ -119,3 +119,68 @@ def test_pool_key_label_summarises_health(tmp_path):
     assert out["cooling"] == "sk-d…9999 · backup · cooling 42s (429)"
     assert out["healthy"] == "sk-e…8888 · ok"
     assert out["failing"] == "sk-f…7777 · 1 failure"
+
+
+def _team_script(tmp_path: Path, body: str) -> str:
+    module = tmp_path / "providerHubTeam.mjs"
+    module.write_text(_SRC.read_text(encoding="utf-8"), encoding="utf-8")
+    return textwrap.dedent(
+        f"""
+        import {{ teamEventState, teamBudgetLine, teamRoleLabel, TEAM_ROLES }} from {json.dumps(module.as_uri())};
+        {body}
+        """
+    )
+
+
+@pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
+def test_team_role_labels_and_defaults(tmp_path):
+    out = _run(_team_script(tmp_path, """
+        console.log(JSON.stringify({
+          keys: TEAM_ROLES.map((r) => r.key),
+          labels: TEAM_ROLES.map((r) => teamRoleLabel(r.key)),
+          unknown: teamRoleLabel('nope'),
+        }));
+    """))
+    assert out["keys"] == ["architect", "implementer", "reviewer"]
+    assert out["labels"] == ["Architect", "Implementer", "Reviewer"]
+    assert out["unknown"] == "nope"
+
+
+@pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
+def test_team_event_state_tracks_revisions_and_budget(tmp_path):
+    out = _run(_team_script(tmp_path, """
+        const events = [
+          { type: 'start', roles: ['architect','implementer','reviewer'], max_calls: 10, max_revisions: 2 },
+          { type: 'role_done', role: 'architect', text: 'plan' },
+          { type: 'revision', round: 1, max_rounds: 2, used: 4, limit: 10 },
+          { type: 'role_done', role: 'implementer', text: 'v2', revision: 1 },
+        ];
+        const mid = teamEventState(events);
+        const done = teamEventState(events, { type: 'done', merged: 'M', calls: 6, limit: 10, revisions: 1, verdict: 'APPROVE', stopped: '' });
+        const capped = teamEventState(events, { type: 'done', merged: 'M', calls: 10, limit: 10, revisions: 2, verdict: 'REVISE', stopped: 'budget' });
+        console.log(JSON.stringify({
+          mid, done, capped,
+          lineDone: teamBudgetLine(done),
+          lineCapped: teamBudgetLine(capped),
+        }));
+    """))
+    assert out["mid"]["roles"]["architect"] == "plan"
+    assert out["mid"]["round"] == 1
+    assert out["mid"]["limit"] == 10
+    assert out["done"]["status"] == "done"
+    assert out["done"]["verdict"] == "APPROVE"
+    assert out["done"]["used"] == 6
+    assert out["capped"]["status"] == "budget"
+    assert "calls 6/10" in out["lineDone"]
+    assert "APPROVE" in out["lineDone"]
+    assert "stopped at call cap" in out["lineCapped"]
+
+
+@pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
+def test_team_event_state_reports_failure(tmp_path):
+    out = _run(_team_script(tmp_path, """
+        const s = teamEventState([{ type: 'role_failed', role: 'reviewer', message: 'nope' }]);
+        console.log(JSON.stringify(s));
+    """))
+    assert out["status"] == "failed"
+    assert out["roles"]["reviewer"] == "Failed: nope"

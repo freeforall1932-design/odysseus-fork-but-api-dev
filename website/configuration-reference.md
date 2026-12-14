@@ -107,7 +107,7 @@ The source tree reads **167** `ODYSSEUS_*` variables: 105 an operator may want t
 | Variable | Default | Read in | What it does |
 |---|---|---|---|
 | `ODYSSEUS_WORKSPACE_CONTAINER_ROOT` | *unset* | `src/workspace_paths.py` | Container-side root that the host root maps onto. An `or` fallback, not a read default, supplies `/workspace` when it is unset. |
-| `ODYSSEUS_WORKSPACE_DEFAULT` | `''` | `routes/workspace_routes.py` | Default workspace path the admin-only workspace route reports. Empty means no default is configured. |
+| `ODYSSEUS_WORKSPACE_DEFAULT` | `''` | `routes/hermes_routes.py` (+1 more) | Default workspace path the admin-only workspace route reports. Empty means no default is configured. |
 | `ODYSSEUS_WORKSPACE_HOST_ROOT` | *unset* | `src/workspace_paths.py` | Single host-side root, paired with the container root below. Simpler than the explicit mount list when there is only one mount. |
 | `ODYSSEUS_WORKSPACE_MOUNTS` | `''` | `src/workspace_paths.py` | `host=container` path pairs separated by commas or semicolons, so the agent can translate a container path back to the host path a user typed. |
 

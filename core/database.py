@@ -733,6 +733,36 @@ class ChatboxAILicense(TimestampMixin, Base):
     last_checked = Column(DateTime, nullable=True)
 
 
+class AgentTeamRun(TimestampMixin, Base):
+    """One in-app agent-team run (Track A4): task, status, merged result.
+
+    Owner-scoped like every other owned row; admin sees all. Steps are in
+    ``AgentTeamStep``. Created by ``create_all`` — no migration needed.
+    """
+
+    __tablename__ = "agent_team_runs"
+
+    id = Column(String, primary_key=True, index=True)
+    owner = Column(String, nullable=True, index=True)
+    task = Column(Text, nullable=False)
+    status = Column(String, nullable=False, default="running")  # running|done|failed
+    merged = Column(Text, nullable=True)
+    error = Column(Text, nullable=True)
+
+
+class AgentTeamStep(Base):
+    """One role's output inside an agent-team run."""
+
+    __tablename__ = "agent_team_steps"
+
+    id = Column(String, primary_key=True, index=True)
+    run_id = Column(String, ForeignKey("agent_team_runs.id", ondelete="CASCADE"), nullable=False, index=True)
+    role = Column(String, nullable=False)
+    output = Column(Text, nullable=True)
+    error = Column(Text, nullable=True)
+    tokens = Column(Integer, nullable=True)
+
+
 class McpServer(TimestampMixin, Base):
     """Admin-configured MCP (Model Context Protocol) tool servers."""
     __tablename__ = "mcp_servers"

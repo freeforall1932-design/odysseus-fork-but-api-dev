@@ -7,7 +7,8 @@ audit**. Tasks are sized for one sitting each: S ≈ under an hour, M ≈ half a
 **Merge state:** everything below marked `[x]` is on PR **#19**
 (`arena/d5cf1ff7-odysseus-fork-but-api-dev` → `main`), verified by a full-suite run and
 `upstream_sync.py --check-only` 27/27. Merge it with a **merge commit** — it carries the upstream
-merge commits that link the fork's history. Track A has not been started.
+merge commits that link the fork's history. Track A (A1–A6) + Hermes harness shipped on
+`arena/11068fbe-odysseus-fork-but-api-dev` (upstream sync @ `57c3bcea`, 278 commits).
 
 ## Decisions this worklist implements (from the Q&A)
 
@@ -22,50 +23,50 @@ merge commits that link the fork's history. Track A has not been started.
 ## Track A — In-app agent team (ChatDev-inspired, minimalist first)
 
 **A1 — Role catalogue** · S · `src/agent_team.py`
-- [ ] Define `Role` (key, label, system prompt, expected artifact, can_hand_off) and the three default roles: architect (plan), implementer (change), reviewer (verdict).
-- [ ] Prompts must ask for a short, structured artifact (goal / steps / risks), not free prose, so the next role can consume it.
-- [ ] Tests: every role has a non-empty prompt, unique key, and the catalogue is JSON-serialisable for the UI.
+- [x] Define `Role` (key, label, system prompt, expected artifact, can_hand_off) and the three default roles: architect (plan), implementer (change), reviewer (verdict).
+- [x] Prompts must ask for a short, structured artifact (goal / steps / risks), not free prose, so the next role can consume it.
+- [x] Tests: every role has a non-empty prompt, unique key, and the catalogue is JSON-serialisable for the UI.
 
 **A2 — Sequential runner over one shared brief** · M · `src/agent_team.py`
-- [ ] `run_team(task, roles, call)` async generator: `role_start` → `role_done` per role, then `done` with the merged result.
-- [ ] Each role receives: the task, the accumulated brief (prior artifacts, truncated deterministically), and its own instructions. No role sees another role's hidden reasoning.
-- [ ] LLM call injected; default is `src.task_endpoint.task_llm_call_async` so the key pool and existing fallback chain protect the team automatically.
-- [ ] Failure of one role stops the run with a `role_failed` event that carries the role key and a safe message (never the key or raw upstream body).
-- [ ] Tests with a fake `call`: ordering, brief accumulation, truncation, failure path.
+- [x] `run_team(task, roles, call)` async generator: `role_start` → `role_done` per role, then `done` with the merged result.
+- [x] Each role receives: the task, the accumulated brief (prior artifacts, truncated deterministically), and its own instructions. No role sees another role's hidden reasoning.
+- [x] LLM call injected; default is `src.task_endpoint.task_llm_call_async` so the key pool and existing fallback chain protect the team automatically.
+- [x] Failure of one role stops the run with a `role_failed` event that carries the role key and a safe message (never the key or raw upstream body).
+- [x] Tests with a fake `call`: ordering, brief accumulation, truncation, failure path.
 
 **A3 — Shared memory on the existing RAG store** · M · `src/agent_team.py`
-- [ ] After each role, persist the artifact through the existing memory path (`MemoryVectorStore.add`, id `team:<run_id>:<role>`), and retrieve the top-k prior team notes for the next role as extra context.
-- [ ] Must degrade to "brief only" when the vector store is unhealthy (the sandbox has no ChromaDB) and must never block or fail a run because memory is down.
-- [ ] Tests: fake store records ids; unhealthy store → run still completes; retrieval failure is swallowed and logged once.
+- [x] After each role, persist the artifact through the existing memory path (`MemoryVectorStore.add`, id `team:<run_id>:<role>`), and retrieve the top-k prior team notes for the next role as extra context.
+- [x] Must degrade to "brief only" when the vector store is unhealthy (the sandbox has no ChromaDB) and must never block or fail a run because memory is down.
+- [x] Tests: fake store records ids; unhealthy store → run still completes; retrieval failure is swallowed and logged once.
 
 **A4 — Persist runs** · S · `core/database.py` + `routes/team_routes.py`
-- [ ] `AgentTeamRun` (id, owner, task, status, merged result, created/updated) and `AgentTeamStep` (run_id, role, output, error, tokens) tables, created by `create_all`.
-- [ ] Owner scoping like every other owned row; admin sees all.
-- [ ] Tests: create/finish/fail a run, list by owner, ciphertext-free listing.
+- [x] `AgentTeamRun` (id, owner, task, status, merged result, created/updated) and `AgentTeamStep` (run_id, role, output, error, tokens) tables, created by `create_all`.
+- [x] Owner scoping like every other owned row; admin sees all.
+- [x] Tests: create/finish/fail a run, list by owner, ciphertext-free listing.
 
 **A5 — API** · M · `routes/team_routes.py`
-- [ ] `POST /api/team/run` — SSE stream of the events above (`text/event-stream`), admin-gated, owner taken from the session (never the body).
-- [ ] `GET /api/team/runs` and `GET /api/team/runs/{id}` — history for the UI.
-- [ ] `GET /api/team/roles` — catalogue for the UI.
-- [ ] Tests: role ordering in the stream, 401/403 paths, owner isolation, run persisted after the stream ends.
+- [x] `POST /api/team/run` — SSE stream of the events above (`text/event-stream`), admin-gated, owner taken from the session (never the body).
+- [x] `GET /api/team/runs` and `GET /api/team/runs/{id}` — history for the UI.
+- [x] `GET /api/team/roles` — catalogue for the UI.
+- [x] Tests: role ordering in the stream, 401/403 paths, owner isolation, run persisted after the stream ends.
 
 **A6 — UI tab** · M · `static/js/providerHub.js`
-- [ ] "Team" tab: task box, role checkboxes (default all three), live per-role output, merged result, "copy result" and "send to chat".
-- [ ] Reuse `h()`/`api()`/`parseSseChunk()` — no innerHTML.
-- [ ] Node test for the pure helpers (role list → labels, event → display state).
+- [x] "Team" tab: task box, role checkboxes (default all three), live per-role output, merged result, "copy result" and "send to chat".
+- [x] Reuse `h()`/`api()`/`parseSseChunk()` — no innerHTML.
+- [x] Node test for the pure helpers (role list → labels, event → display state).
 
 **A7 — Reviewer loop (ChatDev chat chain)** · M
-- [ ] Reviewer can answer `REVISE` with concrete issues; those go back to the implementer for up to 2 extra rounds, then the run ends with the reviewer's summary.
-- [ ] Cap the total LLM calls per run and surface the cap in the UI.
-- [ ] Tests: one revision round, cap reached, reviewer approves first time.
+- [x] Reviewer can answer `REVISE` with concrete issues; those go back to the implementer for up to 2 extra rounds, then the run ends with the reviewer's summary.
+- [x] Cap the total LLM calls per run and surface the cap in the UI.
+- [x] Tests: one revision round, cap reached, reviewer approves first time.
 
 **A8 — Parallel roles** · S
-- [ ] Roles marked `parallel_safe` (e.g. two independent reviewers) run concurrently with `asyncio.gather`, results merged in declaration order.
-- [ ] Tests: concurrency is observable (both started before either finished) and ordering is stable.
+- [x] Roles marked `parallel_safe` (e.g. two independent reviewers) run concurrently with `asyncio.gather`, results merged in declaration order.
+- [x] Tests: concurrency is observable (both started before either finished) and ordering is stable.
 
 **A9 — Docs** · S
-- [ ] `docs/AGENT_TEAM.md`: what the team is, role contracts, where memory goes, failure behaviour, cost per run, how to test.
-- [ ] Link it from `README.md` and `website/providers-auto-council.md` (Pages links must stay inside `website/`).
+- [x] `docs/AGENT_TEAM.md`: what the team is, role contracts, where memory goes, failure behaviour, cost per run, how to test.
+- [x] Link it from `README.md` and `website/providers-auto-council.md` (Pages links must stay inside `website/`).
 
 ---
 

@@ -1,0 +1,153 @@
+# Hermes Lite — deployment groups, per-key rpm caps, cooldowns, fallback chains.
+# Auto-fill: this file is generated from .env by src/hermes_models.py.
+# Edit .env (NVIDIA_API_KEY, OPENROUTER_API_KEY), not this file.
+#
+# Hard limits (spec §2, non-negotiable):
+#   NVIDIA NIM:  rpm 38, max_parallel_requests 1, pacer >= 1.60s per key
+#   OpenRouter :free: rpm 18, max_parallel_requests 1, pacer >= 3.40s, num_retries 0
+# Security pin: litellm>=1.82.9 (never 1.82.7 / 1.82.8).
+
+general_settings:
+  master_key: "os.environ/LITELLM_MASTER_KEY"
+
+router_settings:
+  routing_strategy: "simple-shuffle"
+  num_retries: 0
+
+model_list:
+  # Tier A — Primary coding, finance & complex reasoning (1M context)
+  - model_name: hermes-tier-a
+    litellm_params:
+      model: "openai/moonshotai/kimi-k3.1-pro"
+      api_base: "https://integrate.api.nvidia.com/v1"
+      api_key: "os.environ/NVIDIA_API_KEY"
+      rpm: 38
+      max_parallel_requests: 1
+      num_retries: 0
+    model_info: { tier: "A", role: "Primary coding / finance / complex reasoning" }
+  - model_name: hermes-tier-a
+    litellm_params:
+      model: "openai/nvidia/nemotron-3-ultra-550b-a55b"
+      api_base: "https://integrate.api.nvidia.com/v1"
+      api_key: "os.environ/NVIDIA_API_KEY"
+      rpm: 38
+      max_parallel_requests: 1
+      num_retries: 0
+    model_info: { tier: "A", role: "Secondary text-only frontier fallback", strict_json: false }
+  - model_name: hermes-tier-a
+    litellm_params:
+      model: "openai/nvidia/nemotron-3-ultra:free"
+      api_base: "https://openrouter.ai/api/v1"
+      api_key: "os.environ/OPENROUTER_API_KEY"
+      rpm: 18
+      max_parallel_requests: 1
+      num_retries: 0
+    model_info: { tier: "A", role: "Cross-provider failover", daily_cap: 50 }
+
+  # Tier B — Multimodal vision, charts & document audits (1M context)
+  - model_name: hermes-tier-b
+    litellm_params:
+      model: "openai/thinkingmachines/inkling-2-small"
+      api_base: "https://integrate.api.nvidia.com/v1"
+      api_key: "os.environ/NVIDIA_API_KEY"
+      rpm: 38
+      max_parallel_requests: 1
+      num_retries: 0
+    model_info: { tier: "B", role: "Primary VLM" }
+  - model_name: hermes-tier-b
+    litellm_params:
+      model: "openai/nvidia/nemotron-3.5-super-vl-120b-a12b"
+      api_base: "https://integrate.api.nvidia.com/v1"
+      api_key: "os.environ/NVIDIA_API_KEY"
+      rpm: 38
+      max_parallel_requests: 1
+      num_retries: 0
+    model_info: { tier: "B", role: "First-party VLM workhorse" }
+  - model_name: hermes-tier-b
+    litellm_params:
+      model: "openai/nvidia/nemotron-3.5-super-vl:free"
+      api_base: "https://openrouter.ai/api/v1"
+      api_key: "os.environ/OPENROUTER_API_KEY"
+      rpm: 18
+      max_parallel_requests: 1
+      num_retries: 0
+    model_info: { tier: "B", role: "Cross-provider failover", daily_cap: 50 }
+
+  # Tier C — Fast tool-calling, structured JSON & subagent routing
+  - model_name: hermes-tier-c
+    litellm_params:
+      model: "openai/thinkingmachines/inkling-2-mini"
+      api_base: "https://integrate.api.nvidia.com/v1"
+      api_key: "os.environ/NVIDIA_API_KEY"
+      rpm: 38
+      max_parallel_requests: 1
+      num_retries: 0
+    model_info: { tier: "C", role: "Primary fast tool-calling" }
+  - model_name: hermes-tier-c
+    litellm_params:
+      model: "openai/minimaxai/minimax-m3.1-flash"
+      api_base: "https://integrate.api.nvidia.com/v1"
+      api_key: "os.environ/NVIDIA_API_KEY"
+      rpm: 38
+      max_parallel_requests: 1
+      num_retries: 0
+    model_info: { tier: "C", role: "High-throughput coding/agentic MoE backup" }
+  - model_name: hermes-tier-c
+    litellm_params:
+      model: "openai/z-ai/glm-5-3-flash"
+      api_base: "https://integrate.api.nvidia.com/v1"
+      api_key: "os.environ/NVIDIA_API_KEY"
+      rpm: 38
+      max_parallel_requests: 1
+      num_retries: 0
+    model_info: { tier: "C", role: "Multimodal MoE backup" }
+  - model_name: hermes-tier-c
+    litellm_params:
+      model: "openai/poolside/laguna-xs-2.1"
+      api_base: "https://integrate.api.nvidia.com/v1"
+      api_key: "os.environ/NVIDIA_API_KEY"
+      rpm: 38
+      max_parallel_requests: 1
+      num_retries: 0
+    model_info: { tier: "C", role: "Fast terminal/code iteration", context: 262144 }
+  - model_name: hermes-tier-c
+    litellm_params:
+      model: "openai/nvidia/nemotron-3.5-lightning-30b-a3b"
+      api_base: "https://integrate.api.nvidia.com/v1"
+      api_key: "os.environ/NVIDIA_API_KEY"
+      rpm: 38
+      max_parallel_requests: 1
+      num_retries: 0
+    model_info: { tier: "C", role: "Fast router/classifier" }
+  - model_name: hermes-tier-c
+    litellm_params:
+      model: "openai/nvidia/nemotron-3.5-lightning:free"
+      api_base: "https://openrouter.ai/api/v1"
+      api_key: "os.environ/OPENROUTER_API_KEY"
+      rpm: 18
+      max_parallel_requests: 1
+      num_retries: 0
+    model_info: { tier: "C", role: "Cross-provider fast failover", daily_cap: 50 }
+
+# Fallback chains: separate one-key dicts (LiteLLM only honours the first
+# key of a multi-key fallback dict — proven in the kit audit).
+fallbacks:
+  hermes-tier-a:
+    - hermes-tier-a-moonshotai-kimi-k3.1-pro-k1
+    - hermes-tier-a-nvidia-nemotron-3-ultra-550b-a55b-k1
+    - hermes-tier-a-nvidia-nemotron-3-ultra:free-or
+  hermes-tier-b:
+    - hermes-tier-b-thinkingmachines-inkling-2-small-k1
+    - hermes-tier-b-nvidia-nemotron-3.5-super-vl-120b-a12b-k1
+    - hermes-tier-b-nvidia-nemotron-3.5-super-vl:free-or
+  hermes-tier-c:
+    - hermes-tier-c-thinkingmachines-inkling-2-mini-k1
+    - hermes-tier-c-minimaxai-minimax-m3.1-flash-k1
+    - hermes-tier-c-z-ai-glm-5-3-flash-k1
+    - hermes-tier-c-poolside-laguna-xs-2.1-k1
+    - hermes-tier-c-nvidia-nemotron-3.5-lightning-30b-a3b-k1
+    - hermes-tier-c-nvidia-nemotron-3.5-lightning:free-or
+
+# Excluded — never configure:
+#   Mistral Large 4, flux-3-image-klein, nemotron-3.5-parse,
+#   parakeet-tdt-0.6b, google/gemma-4-*:free

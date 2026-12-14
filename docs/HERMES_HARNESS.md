@@ -1,0 +1,97 @@
+# Hermes Lite harness — paced multi-API orchestrator
+
+Odysseus ships a lightweight, self-hosted agent harness powered by
+**LiteLLM** (`litellm.Router` embedded in-process, with optional
+OpenAI-compatible local gateway mode). It orchestrates multi-step
+tool-calling loops **without triggering upstream `HTTP 429` rate limits or
+burning daily free-tier request quotas** — the failure mode that made the
+Hermes app unusable (RPM storms, failing tools/requests/MCP).
+
+> **Auto-fill:** put `NVIDIA_API_KEY` / `OPENROUTER_API_KEY` in `.env` and
+> the harness builds its router on boot. No manual YAML, no per-model
+> setup. If the task can be completed automatically, it is.
+
+## Runtime
+
+- **Windows 11, Python 3.11+** (all inference via external APIs; no local
+  multi-billion-parameter weights on the 4 GB RTX 3050 Ti GPU).
+- **Security pin:** `litellm>=1.82.9` — explicitly avoid compromised
+  2026-03-24 PyPI releases `1.82.7` and `1.82.8`. Keys load strictly from
+  `.env` (`python-dotenv`).
+
+## Hard limits (non-negotiable)
+
+| Pool | Base URL & prefix | Limit | Harness enforcement |
+|---|---|---|---|
+| **NVIDIA NIM** (`build.nvidia.com`) | `https://integrate.api.nvidia.com/v1` (`nvidia_nim/<id>`) | ~40 RPM/key; dev/eval only; may log/train | `rpm: 38`, `max_parallel_requests: 1`, pacer ≥ 1.60s/key. `NVIDIA_API_KEY` + `NVIDIA_API_KEY_2..N` round-robin. |
+| **OpenRouter `:free`** | `https://openrouter.ai/api/v1` (`openrouter/<id>`) | 20 RPM; 50/day (< $10) or 1,000/day (≥ $10). Failed/429 count. | `rpm: 18`, `max_parallel_requests: 1`, pacer ≥ 3.40s, **`num_retries: 0`** so a 429 never burns quota. Daily-cap refusal *before* dispatch → fail over. |
+
+**Privacy guardrail:** never send unredacted personal data/credentials to
+free endpoints (both may log/train). The pre-dispatch regex PII scrubber
+(`src/hermes_pii.py`, on by default for `:free`) redacts API keys, tokens,
+emails, cards and SSNs before every call. Disable with `HERMES_PII_SCRUB=0`
+only for trusted paid endpoints.
+
+## Verified tiers (1M context)
+
+**Tier A — coding / finance / complex reasoning:** `moonshotai/kimi-k3.1-pro`
+→ `nvidia/nemotron-3-ultra-550b-a55b` (strict JSON off) → `nvidia/nemotron-3-ultra:free`
+
+**Tier B — vision / charts / document audits:** `thinkingmachines/inkling-2-small`
+→ `nvidia/nemotron-3.5-super-vl-120b-a12b` → `nvidia/nemotron-3.5-super-vl:free`
+
+**Tier C — fast tool-calling / structured JSON / subagent routing:**
+`thinkingmachines/inkling-2-mini` → `minimaxai/minimax-m3.1-flash` →
+`z-ai/glm-5-3-flash` → `poolside/laguna-xs-2.1` (262K) →
+`nvidia/nemotron-3.5-lightning-30b-a3b` → `nvidia/nemotron-3.5-lightning:free`
+
+**Excluded (never configured):** Mistral Large 4, `flux-3-image-klein`,
+`nemotron-3.5-parse`, `parakeet-tdt-0.6b`, `google/gemma-4-*:free`.
+
+NIM namespaces drift — the router validates slugs against live
+`/v1/models` on startup and warns (never silently drops).
+
+## Architecture (in Odysseus)
+
+| Module | Role |
+|---|---|
+| `src/hermes_pacer.py` | Monotonic token-bucket / min-interval limiter per key (thread + async safe). |
+| `src/hermes_models.py` | Tiers, auto-fill from `.env`, LiteLLM deployments + Odysseus candidates, slug validation. |
+| `src/hermes_router.py` | `litellm.Router` + pre-call pacer + slug validator + PII hook; degrades to `llm_core`. Optional gateway on `0.0.0.0:4000`. |
+| `src/hermes_pii.py` | Regex PII scrubber (no NER download). |
+| `src/hermes_tools.py` | Sandboxed `read_file` / `write_file` / `edit_patch` / `run_cmd` / `list_dir` (workspace-confined, `shell=False`). |
+| `src/hermes_harness.py` | ReAct loop: `max_parallel_subagents=1`, rolling state, compaction, step caps. Tool failures are data. |
+| `src/agent_team.py` | Architect / implementer / reviewer over one shared brief (see `docs/AGENT_TEAM.md`). |
+| `routes/hermes_routes.py` | `GET /api/hermes/status`, `POST /api/hermes/autofill`, `POST /api/hermes/run` (SSE), `POST /api/hermes/complete`. |
+| `routes/team_routes.py` | `POST /api/team/run` (SSE), `GET /api/team/runs`, `GET /api/team/roles`. |
+| `config/hermes_models.yaml` | Deployment groups, rpm caps, cooldowns, fallback chains (generated; edit `.env`). |
+
+Standalone twin: `hermes-lite-harness/` (same 8-file layout, Windows-ready).
+
+## Council (Felix / PewDiePie-style)
+
+The existing Council (`src/council.py`, fanout/debate/verify) already does
+the multi-model council: members never score each other, the chair is a
+separate non-voting seat, others' answers are anonymised + shuffled, and
+the chair weighs arguments not counts. The Hermes pacer now protects it:
+`max_parallel_requests=1` per key means a 4-member debate walks keys
+instead of storming one. See `website/providers-auto-council.md`.
+
+## Why tools/MCP stopped failing
+
+1. **Pacing before dispatch** — the loop can never put two requests on one
+   key at once, and `:free` caps refuse before a 429 burns quota.
+2. **Failures are data** — a failing tool/MCP/request returns
+   `{"ok": false}` and the loop continues with the error in context.
+3. **Compaction** — old tool results summarise instead of growing the
+   transcript until the model chokes.
+4. **Caps** — `max_steps` / `max_tool_calls` bound a runaway model.
+
+## Test
+
+```bash
+python verify_harness.py
+python -m pytest tests/test_hermes_pacer.py tests/test_hermes_models.py \
+  tests/test_hermes_tools.py tests/test_hermes_harness.py \
+  tests/test_agent_team.py tests/test_hermes_router.py -q
+```
