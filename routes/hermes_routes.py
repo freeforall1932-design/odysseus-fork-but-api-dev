@@ -35,6 +35,8 @@ class RunBody(BaseModel):
     group: str = Field("hermes-tier-c", max_length=64)
     workspace: str = Field("", max_length=500)
     max_steps: int = Field(12, ge=1, le=30)
+    max_tool_calls: int = Field(20, ge=1, le=60)
+    compact_at_chars: int = Field(24_000, ge=4_000, le=200_000)
 
 
 class CompleteBody(BaseModel):
@@ -110,7 +112,10 @@ def setup_hermes_routes() -> APIRouter:
         root = body.workspace.strip() or os.environ.get("ODYSSEUS_WORKSPACE_DEFAULT", "").strip() or "." 
         tools = WorkspaceTools(root)
         call = default_call(group=body.group)
-        cfg = HarnessConfig(max_steps=body.max_steps, group=body.group)
+        cfg = HarnessConfig(max_steps=body.max_steps,
+                            max_tool_calls=body.max_tool_calls,
+                            compact_at_chars=body.compact_at_chars,
+                            group=body.group)
 
         async def stream():
             try:

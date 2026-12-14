@@ -111,6 +111,23 @@ the chair weighs arguments not counts. The Hermes pacer now protects it:
 `max_parallel_requests=1` per key means a 4-member debate walks keys
 instead of storming one. See `website/providers-auto-council.md`.
 
+## Where you see it run (Track E4)
+
+Provider hub → **Hermes** tab. It is a thin renderer over `POST /api/hermes/run`:
+
+- task box, model tier (Tier C by default — the fast tool-calling tier), and the
+  caps the loop will respect (`max_steps`, `max_tool_calls`),
+- a live row per event: `step` (model turn), `tool` (name + ok/failed + output),
+  `compact` (transcript compaction), `done` / `error`,
+- a running budget line — `4/12 steps · 3/20 tool calls · 1 compaction` — so a
+  runaway loop is visible before it hits the cap,
+- on open, one line of state from `GET /api/hermes/status`: litellm version (or
+  the `llm_core` fallback warning), NVIDIA key count, the `:free` daily cap, and
+  whether app-path pacing is off.
+
+Pure helpers (`hermesStepRow`, `hermesRunState`, `hermesBudgetText`,
+`hermesStatusText`) are exported and tested under Node, same as the Team tab.
+
 ## One set of laws for the whole app (Track E2)
 
 The chat, agent and task paths (`src/llm_core.py`) go through the key pool, not

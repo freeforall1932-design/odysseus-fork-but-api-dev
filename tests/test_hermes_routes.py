@@ -75,3 +75,22 @@ def test_status_reports_app_pacing():
     assert "app_pacing" in body
     assert "pacing_enabled" in body
     assert "paced_hosts" in body
+
+
+def test_run_body_exposes_the_caps_the_ui_sends():
+    """E4 — the pane's step/tool caps must be accepted by the route."""
+    from routes.hermes_routes import RunBody
+    body = RunBody(task="do it")
+    assert body.max_steps == 12 and body.max_tool_calls == 20
+    tuned = RunBody(task="do it", max_steps=5, max_tool_calls=7, group="hermes-tier-a")
+    assert (tuned.max_steps, tuned.max_tool_calls, tuned.group) == (5, 7, "hermes-tier-a")
+
+
+def test_run_body_rejects_out_of_range_caps():
+    import pytest
+    from pydantic import ValidationError
+    from routes.hermes_routes import RunBody
+    with pytest.raises(ValidationError):
+        RunBody(task="x", max_steps=0)
+    with pytest.raises(ValidationError):
+        RunBody(task="x", max_tool_calls=999)

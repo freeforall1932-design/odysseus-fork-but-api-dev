@@ -111,6 +111,82 @@ export function teamBudgetLine(state) {
   return parts.join(' · ');
 }
 
+// Hermes run pane (Track E4): pure helpers, exported for tests.
+// One row per harness event so the pane stays a dumb renderer.
+export function hermesStepRow(ev) {
+  if (!ev) return null;
+  if (ev.type === 'step') {
+    return { kind: 'step', label: `step ${ev.step || ''}`.trim(), text: ev.text || '', cls: '' };
+  }
+  if (ev.type === 'tool') {
+    const name = ev.name || 'tool';
+    return {
+      kind: 'tool',
+      label: `${name}${ev.ok ? '' : ' — failed'}`,
+      text: ev.ok ? (ev.output || '') : (ev.error || 'failed'),
+      cls: ev.ok ? 'ok' : 'err',
+    };
+  }
+  if (ev.type === 'compact') {
+    return { kind: 'compact', label: 'compacted', text: `${ev.chars || 0} chars in transcript`, cls: '' };
+  }
+  if (ev.type === 'done') {
+    return { kind: 'done', label: 'done', text: ev.final || '', cls: 'ok' };
+  }
+  if (ev.type === 'error') {
+    return { kind: 'error', label: 'stopped', text: ev.message || '', cls: 'err' };
+  }
+  return null;
+}
+
+// Running counters shown above the log: steps, tool calls, caps.
+export function hermesRunState(state, ev) {
+  const next = { steps: 0, toolCalls: 0, maxSteps: 0, maxToolCalls: 0, status: '', compactions: 0 };
+  Object.assign(next, state || {});
+  const apply = (e) => {
+    if (!e) return;
+    if (e.type === 'start') {
+      next.maxSteps = e.max_steps || next.maxSteps;
+      next.maxToolCalls = e.max_tool_calls || next.maxToolCalls;
+      next.status = 'running';
+    } else if (e.type === 'step') { next.steps = e.step || next.steps; }
+    else if (e.type === 'tool') { next.toolCalls += 1; }
+    else if (e.type === 'compact') { next.compactions = e.compactions || next.compactions; }
+    else if (e.type === 'done') {
+      next.status = 'done';
+      next.steps = e.steps || next.steps;
+      next.toolCalls = e.tool_calls || next.toolCalls;
+      next.compactions = e.compactions || next.compactions;
+    } else if (e.type === 'error') { next.status = 'error'; }
+  };
+  apply(ev);
+  return next;
+}
+
+// "3/12 steps · 2/20 tool calls · 1 compaction" — or '' before a run starts.
+export function hermesBudgetText(state) {
+  if (!state || !state.status) return '';
+  const parts = [
+    `${state.steps || 0}/${state.maxSteps || 0} steps`,
+    `${state.toolCalls || 0}/${state.maxToolCalls || 0} tool calls`,
+  ];
+  if (state.compactions) parts.push(`${state.compactions} compaction${state.compactions === 1 ? '' : 's'}`);
+  return parts.join(' · ');
+}
+
+// The pacing/degraded summary from /api/hermes/status, as one line.
+export function hermesStatusText(status) {
+  if (!status) return '';
+  const parts = [];
+  if (status.degraded) parts.push('llm_core fallback (no litellm)');
+  else if (status.litellm && status.litellm.ok) parts.push(`litellm ${status.litellm.version}`);
+  if (typeof status.nvidia_key_count === 'number') parts.push(`${status.nvidia_key_count} NVIDIA key${status.nvidia_key_count === 1 ? '' : 's'}`);
+  if (status.openrouter_configured) parts.push(`OpenRouter ${status.openrouter_daily_cap || 50}/day`);
+  const pacing = status.app_pacing || {};
+  if (pacing.enabled === false) parts.push('pacing off');
+  return parts.join(' · ');
+}
+
 // Chatbox AI returns one catalog spanning several gateway protocols. Group the
 // ticked models the same way the server does, so each gateway becomes its own
 // endpoint (OpenAI-compatible and Anthropic-compatible today).
@@ -1077,13 +1153,105 @@ function teamPane() {
   };
 }
 
+// --------------------------------------------------------------------------- Hermes run pane (Track E4)
+function hermesPane() {
+  let abort = null;
+  let state = {};
+  const task = h('textarea', { class: 'hub-input', placeholder: 'What should the harness do? It can read, write and run commands in the workspace.', 'aria-label': 'Hermes task' });
+  const groupSel = h('select', { class: 'hub-select', 'aria-label': 'Model tier' },
+    h('option', { value: 'hermes-tier-c' }, 'Tier C — fast tools / JSON'),
+    h('option', { value: 'hermes-tier-a' }, 'Tier A — reasoning (slower)'),
+    h('option', { value: 'hermes-tier-b' }, 'Tier B — vision / documents'));
+  const stepsIn = h('input', { class: 'hub-input', type: 'number', min: '1', max: '40', value: '12', 'aria-label': 'Max steps', title: 'Model turns before it stops' });
+  const toolsIn = h('input', { class: 'hub-input', type: 'number', min: '1', max: '60', value: '20', 'aria-label': 'Max tool calls', title: 'Tool calls before it stops' });
+  const runBtn = h('button', { class: 'hub-btn primary', type: 'button' }, 'Run harness');
+  const status = h('div', { class: 'hub-status', role: 'status' });
+  const summary = h('div', { class: 'hub-note' });
+  const out = h('div', { class: 'hub-out' });
+  const say = (text, cls = '') => { status.textContent = text; status.className = `hub-status ${cls}`.trim(); };
+
+  function addRow(row) {
+    if (!row) return null;
+    const card = h('details', { class: 'hub-card', ...(row.kind === 'done' ? { open: true } : {}) },
+      h('summary', { class: row.cls ? `hub-${row.cls}` : '' }, row.label),
+      h('pre', { class: 'hub-pre' }, row.text || ''));
+    out.append(card);
+    out.scrollTop = out.scrollHeight;
+    return card;
+  }
+
+  function onEvent(ev) {
+    state = hermesRunState(state, ev);
+    summary.textContent = hermesBudgetText(state);
+    const row = hermesStepRow(ev);
+    if (row) addRow(row);
+    if (ev.type === 'start') say('Running…');
+    else if (ev.type === 'done') say('Done.', 'ok');
+    else if (ev.type === 'error') say(ev.message || 'Stopped.', 'err');
+    else if (ev.type === 'tool') say(`${ev.name} ${ev.ok ? 'ok' : 'failed'}`, ev.ok ? '' : 'err');
+  }
+
+  async function run() {
+    if (abort) { abort.abort(); return; }
+    const q = task.value.trim();
+    if (!q) { say('Describe the task first.', 'err'); return; }
+    out.textContent = ''; state = {}; summary.textContent = '';
+    say('Starting…');
+    abort = new AbortController(); runBtn.textContent = 'Stop';
+    try {
+      const res = await fetch('/api/hermes/run', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ task: q, group: groupSel.value, max_steps: Number(stepsIn.value) || 12, max_tool_calls: Number(toolsIn.value) || 20 }),
+        signal: abort.signal,
+      });
+      if (!res.ok) {
+        let d = null; try { d = await res.json(); } catch (_) { /* no body */ }
+        throw new Error(typeof (d && d.detail) === 'string' ? d.detail : `HTTP ${res.status}`);
+      }
+      const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const parsed = parseSseChunk(buf, dec.decode(value, { stream: true }));
+        buf = parsed.rest; parsed.events.forEach((ev) => { if (ev.type !== '__done__') onEvent(ev); });
+      }
+    } catch (err) { if (err.name === 'AbortError') say('Stopped.'); else say(err.message, 'err'); }
+    finally { abort = null; runBtn.textContent = 'Run harness'; }
+  }
+
+  runBtn.addEventListener('click', run);
+
+  const el = h('section', { class: 'hub-pane hidden', dataset: { pane: 'hermes' } },
+    h('div', { class: 'hub-note' }, 'The harness runs a ReAct loop in the workspace: it reads, writes and runs commands, one tool call per turn, paced so it cannot trigger provider rate limits. Every step is logged below.'),
+    summary,
+    h('div', { class: 'hub-label' }, 'Task'), task,
+    h('div', { class: 'hub-inline' }, groupSel,
+      h('label', { title: 'Model turns before it stops' }, 'Steps ', stepsIn),
+      h('label', { title: 'Tool calls before it stops' }, 'Tools ', toolsIn)),
+    h('div', { class: 'hub-inline' }, runBtn), status, out);
+
+  return {
+    el,
+    onHide() { if (abort) abort.abort(); },
+    async onShow() {
+      try {
+        const d = await api('/api/hermes/status');
+        const line = hermesStatusText(d);
+        if (line) summary.textContent = line;
+        if (d && d.degraded) say('litellm is not installed — running on the llm_core fallback (slower, no tiers).', 'err');
+      } catch (err) { say(err.message, 'err'); }
+    },
+  };
+}
+
 // --------------------------------------------------------------------------- hub shell
 let hub = null;
 function ensureHub() {
   if (hub) return hub;
   injectCss();
-  const panes = { connect: connectPane(), auto: autoPane(), council: councilPane(), team: teamPane() };
-  const titles = { connect: 'Connect', auto: 'Auto pool', council: 'Council', team: 'Team' };
+  const panes = { connect: connectPane(), auto: autoPane(), council: councilPane(), team: teamPane(), hermes: hermesPane() };
+  const titles = { connect: 'Connect', auto: 'Auto pool', council: 'Council', team: 'Team', hermes: 'Hermes' };
   const btns = {};
   const root = h('div', { id: 'hub-modal', class: 'modal hidden' });
   const close = () => {
@@ -1096,7 +1264,7 @@ function ensureHub() {
   }
   for (const id of Object.keys(panes)) btns[id] = h('button', { class: 'hub-tab', type: 'button', role: 'tab', dataset: { tab: id }, onclick: () => show(id) }, titles[id]);
   root.append(h('div', { class: 'modal-content hub-content', role: 'dialog', 'aria-label': 'Providers, Auto and Council', style: 'background:var(--bg)' },
-    h('div', { class: 'modal-header' }, h('h4', {}, 'Providers · Auto · Council · Team'), h('button', { class: 'close-btn', type: 'button', 'aria-label': 'Close', onclick: close }, '✖')),
+    h('div', { class: 'modal-header' }, h('h4', {}, 'Providers · Auto · Council · Team · Hermes'), h('button', { class: 'close-btn', type: 'button', 'aria-label': 'Close', onclick: close }, '✖')),
     h('div', { class: 'hub-tabs', role: 'tablist' }, Object.values(btns)),
     h('div', { class: 'modal-body hub-body' }, Object.values(panes).map((p) => p.el))));
   root.addEventListener('click', (e) => { if (e.target === root) close(); });
@@ -1127,8 +1295,10 @@ function mountPickerControls() {
   councilBtn.addEventListener('click', (e) => { e.stopPropagation(); ensureHub().open('council'); });
   const teamBtn = h('button', { type: 'button', class: 'hub-btn', title: 'Open the agent team' }, 'Team');
   teamBtn.addEventListener('click', (e) => { e.stopPropagation(); ensureHub().open('team'); });
+  const hermesBtn = h('button', { type: 'button', class: 'hub-btn', title: 'Open the Hermes harness (paced tool loop)' }, 'Hermes');
+  hermesBtn.addEventListener('click', (e) => { e.stopPropagation(); ensureHub().open('hermes'); });
   const row = h('div', { class: 'hub-inline', style: 'padding:6px 10px;border-bottom:1px solid var(--border);font-size:.85em', dataset: { hubMounted: '1' } },
-    h('label', { title: 'Let the router pick a model for each message' }, enabled, ' Auto'), h('label', { title: 'Offline models only' }, keep, ' Keep local'), poolBtn, councilBtn, teamBtn);
+    h('label', { title: 'Let the router pick a model for each message' }, enabled, ' Auto'), h('label', { title: 'Offline models only' }, keep, ' Keep local'), poolBtn, councilBtn, teamBtn, hermesBtn);
   if (list) list.insertAdjacentElement('beforebegin', row); else menu.append(row);
 }
 

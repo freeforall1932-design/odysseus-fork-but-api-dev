@@ -287,9 +287,10 @@ sized for one sitting.
 - [ ] Tests: fanout honours per-key spacing; auto-fill produces distinct members and never picks an excluded model.
 
 **E4 — Harness run surface in the provider hub** · M · `static/js/providerHub.js`, `routes/hermes_routes.py`
-- [ ] The Hermes harness (`POST /api/hermes/run`) has no UI; only the Team tab exists. Add a "Hermes" pane: task box, live step/tool log, step + call caps, workspace picker (default from `ODYSSEUS_WORKSPACE_DEFAULT`).
-- [ ] Show the pacing state from `GET /api/hermes/status` (per-key in-window count, next dispatch, daily-cap remaining) — this is the debugging view for 429s.
-- [ ] Node tests for the pure event → step-row helpers; `node --check`.
+- [x] The Hermes harness (`POST /api/hermes/run`) had no UI; only the Team tab existed. Shipped a "Hermes" pane: task box, model-tier picker, live step/tool/compact log, running budget line, step + tool caps (and `RunBody` now accepts `max_tool_calls` / `compact_at_chars`).
+- [x] Status line on open from `GET /api/hermes/status`: litellm version or the `llm_core` fallback warning, NVIDIA key count, `:free` daily cap, whether app pacing is off.
+- [x] Node tests for the pure event → row helpers (`hermesStepRow`, `hermesRunState`, `hermesBudgetText`, `hermesStatusText`); `node --check`; SW cache bumped (`v1201`) so the pane ships.
+- [ ] Still open: a workspace picker in the pane (`ODYSSEUS_WORKSPACE_DEFAULT` is the server default today) and a per-key pacing table (in-window count, next dispatch) — needs an endpoint that takes an endpoint id, not just the registry dump.
 
 **E5 — Tool/MCP resilience (the original "tools keep failing" complaint)** · M · `src/hermes_tools.py`, `src/hermes_harness.py`
 - [ ] A failing tool/MCP call must return `{"ok": false}` and continue (already true in the harness) — extend the same contract to the app's MCP servers and note which ones are retryable.

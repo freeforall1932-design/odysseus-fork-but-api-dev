@@ -184,3 +184,71 @@ def test_team_event_state_reports_failure(tmp_path):
     """))
     assert out["status"] == "failed"
     assert out["roles"]["reviewer"] == "Failed: nope"
+
+
+def _hermes_script(tmp_path: Path, body: str) -> str:
+    module = tmp_path / "providerHubHermes.mjs"
+    module.write_text(_SRC.read_text(encoding="utf-8"), encoding="utf-8")
+    return textwrap.dedent(
+        f"""
+        import {{ hermesStepRow, hermesRunState, hermesBudgetText, hermesStatusText }} from {json.dumps(module.as_uri())};
+        {body}
+        """
+    )
+
+
+@pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
+def test_hermes_step_rows(tmp_path):
+    out = _run(_hermes_script(tmp_path, """
+        console.log(JSON.stringify({
+          step: hermesStepRow({ type: 'step', step: 2, text: 'thinking' }),
+          toolOk: hermesStepRow({ type: 'tool', name: 'read_file', ok: true, output: 'hi' }),
+          toolErr: hermesStepRow({ type: 'tool', name: 'run_cmd', ok: false, error: 'nope' }),
+          done: hermesStepRow({ type: 'done', final: 'finished' }),
+          error: hermesStepRow({ type: 'error', message: 'stopped early' }),
+          noise: hermesStepRow({ type: 'start' }),
+        }));
+    """))
+    assert out["step"]["label"] == "step 2"
+    assert out["toolOk"]["cls"] == "ok" and out["toolOk"]["label"] == "read_file"
+    assert out["toolErr"]["cls"] == "err" and "failed" in out["toolErr"]["label"]
+    assert out["done"]["kind"] == "done" and out["done"]["text"] == "finished"
+    assert out["error"]["cls"] == "err"
+    assert out["noise"] is None
+
+
+@pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
+def test_hermes_run_state_counts_caps(tmp_path):
+    out = _run(_hermes_script(tmp_path, """
+        let s = hermesRunState({}, { type: 'start', max_steps: 12, max_tool_calls: 20 });
+        s = hermesRunState(s, { type: 'step', step: 1 });
+        s = hermesRunState(s, { type: 'tool', name: 'ls', ok: true });
+        s = hermesRunState(s, { type: 'tool', name: 'ls', ok: true });
+        const mid = { ...s, text: hermesBudgetText(s) };
+        const done = hermesRunState(s, { type: 'done', steps: 4, tool_calls: 3, compactions: 1, final: 'x' });
+        console.log(JSON.stringify({ mid, done, doneText: hermesBudgetText(done), before: hermesBudgetText({}) }));
+    """))
+    assert out["mid"]["steps"] == 1
+    assert out["mid"]["toolCalls"] == 2
+    assert out["mid"]["text"] == "1/12 steps · 2/20 tool calls"
+    assert out["done"]["status"] == "done"
+    assert out["done"]["toolCalls"] == 3
+    assert "1 compaction" in out["doneText"]
+    assert out["before"] == ""
+
+
+@pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
+def test_hermes_status_line(tmp_path):
+    out = _run(_hermes_script(tmp_path, """
+        console.log(JSON.stringify({
+          live: hermesStatusText({ degraded: false, litellm: { ok: true, version: '1.113.4' }, nvidia_key_count: 2, openrouter_configured: true, openrouter_daily_cap: 50, app_pacing: { enabled: true } }),
+          degraded: hermesStatusText({ degraded: true, nvidia_key_count: 0, app_pacing: { enabled: false } }),
+          empty: hermesStatusText(null),
+        }));
+    """))
+    assert "litellm 1.113.4" in out["live"]
+    assert "2 NVIDIA keys" in out["live"]
+    assert "OpenRouter 50/day" in out["live"]
+    assert "llm_core fallback" in out["degraded"]
+    assert "pacing off" in out["degraded"]
+    assert out["empty"] == ""
