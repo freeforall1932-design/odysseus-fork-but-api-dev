@@ -289,8 +289,9 @@ def build_deployments(nvidia_keys: List[str], openrouter_key: str = "",
                             "max_parallel_requests": 1,
                             "num_retries": 0,
                         },
-                        "model_info": {"id": dep_id, "tier": tier,
-                                       "role": m.role, "context": m.context},
+                        "model_info": {"id": dep_id, "hermes_tier": tier,
+                                       "role": m.role, "context": m.context,
+                                       "tier": "free"},
                     })
                     chain.append(dep_id)
             else:  # openrouter :free
@@ -308,8 +309,11 @@ def build_deployments(nvidia_keys: List[str], openrouter_key: str = "",
                         "max_parallel_requests": 1,
                         "num_retries": 0,  # :free — a 429 must not burn daily quota
                     },
-                    "model_info": {"id": dep_id, "tier": tier,
+                    # `tier` is a LiteLLM-reserved key (only free|paid are
+                    # valid); the Hermes tier lives in `hermes_tier`.
+                    "model_info": {"id": dep_id, "hermes_tier": tier,
                                    "role": m.role, "context": m.context,
+                                   "tier": "free",
                                    "daily_cap": openrouter_daily_cap},
                 })
                 chain.append(dep_id)

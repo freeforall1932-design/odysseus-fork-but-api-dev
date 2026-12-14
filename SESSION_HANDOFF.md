@@ -8,7 +8,7 @@
 | Base | `main` @ `ec6bcdb0`; upstream sync merge `6456ebf4` on top |
 | Upstream baseline | `freeforall1932-design/odysseus-fork-but-api` @ `57c3bcea` (278 commits, PR #7465) |
 | Downstream delta | ~110 files (sync merge + Hermes/team/Track A) |
-| Verification | `upstream_sync.py --check-only` 29/29 · 316 targeted tests pass · `verify_harness.py` 8/8 (repo + standalone) |
+| Verification | `upstream_sync.py --check-only` 29/29 · 314 targeted tests + 3 live-router stub tests pass · `verify_harness.py` 8/8 (repo + standalone) |
 
 Everything below is on this branch. Merge with a **merge commit**; never squash or
 rebase — the branch carries the upstream merge commit that links the fork's
@@ -55,7 +55,11 @@ One paced multi-API orchestrator, two skins: in-app (`src/hermes_*.py`,
   manual YAML is needed.
 - **Router** — `src/hermes_router.py`: `litellm.Router` in-process, live NIM
   `/v1/models` slug validation, degraded fallback to `llm_core` when litellm is
-  absent (the sandbox has no litellm; production installs it).
+  absent. The live path is now proven: `tests/test_hermes_router_e2e.py` drives
+  a real `litellm.Router` at a local stub (litellm 1.113.4) and asserts the
+  completion returns, a `429` is not retried, and the pacer waits ≥1.60 s.
+  Pacing is chosen per deployment `api_base` (NIM 1.60 s / `:free` 3.40 s) and
+  applied to every key behind a group.
 - **Privacy** — `src/hermes_pii.py`: regex scrubber (keys, tokens, email, card,
   SSN) on by default for `:free` pools.
 - **Harness** — `src/hermes_harness.py`: ReAct loop, one tool call per turn,
@@ -71,8 +75,9 @@ Pin: `litellm>=1.82.9` (never `1.82.7`/`1.82.8`). Keys come from `.env` only.
 
 ## 3. What is next
 
-1. Install `litellm>=1.82.9` in a real environment and boot `POST /api/hermes/run`
-   end-to-end (the sandbox only proves the degraded path).
+1. Boot the whole app (`uvicorn app:app`) with real keys and run
+   `POST /api/hermes/run` end-to-end — the router path itself is now covered by
+   the stub test, but the SSE route + UI have only been exercised in pieces.
 2. Track B follow-ups (`WORKLIST.md`): B3 prefill rejection, B4 adaptive buffer,
    B7 sync rotation, B8 200-with-error body, B9 Chatbox `Instance-Id`, B10
    browser test, B11 editable priority, B13 order-dependent tests.

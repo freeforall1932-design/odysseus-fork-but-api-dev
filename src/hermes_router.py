@@ -27,6 +27,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 
 from src.hermes_models import (
     NVIDIA_BASE_URL,
+    OPENROUTER_BASE_URL,
     TIER_GROUPS,
     autofill_from_env,
     filter_live_models,
@@ -53,13 +54,33 @@ def _litellm():
         return None
 
 
+def _litellm_version(mod=None) -> Optional[str]:
+    """Installed litellm version, or ``None`` when it cannot be determined.
+
+    litellm lazily resolves attributes, so ``litellm.__version__`` raises on
+    recent releases; importlib metadata is the reliable source.
+    """
+    mod = mod if mod is not None else _litellm()
+    if mod is None:
+        return None
+    try:
+        return str(getattr(mod, "__version__"))
+    except Exception:
+        pass
+    try:
+        from importlib.metadata import version as _dist_version
+        return _dist_version("litellm")
+    except Exception:
+        return None
+
+
 def litellm_status() -> Dict[str, Any]:
     """Browser-safe litellm availability + version pin check."""
     mod = _litellm()
     if mod is None:
         return {"installed": False, "version": None, "ok": False,
                 "reason": "litellm not installed; Odysseus llm_core fallback active"}
-    version = getattr(mod, "__version__", None)
+    version = _litellm_version(mod)
     ok = litellm_version_ok(version)
     return {"installed": True, "version": version, "ok": ok,
             "reason": "" if ok else f"litellm {version} below security pin >=1.82.9; llm_core fallback active"}
@@ -146,16 +167,44 @@ class HermesRouter:
             return {"checked": False, "missing": [], "reason": type(exc).__name__}
 
     # -- pacing -----------------------------------------------------------
-    def _pacer_for(self, model_name: str, api_key: str) -> Any:
-        """Pacer matching the deployment's provider (NVIDIA vs :free)."""
-        # :free deployments are the OpenRouter ones; everything else is NIM.
-        if ":free" in (model_name or ""):
-            return get_pacer(api_key, openrouter_free_config(
-                self._autofill.openrouter_daily_cap if self._autofill else 50))
+    def _deployment_keys(self, model_name: str) -> List[str]:
+        """API keys behind a routing group, in deployment order (deduped)."""
+        if not self._autofill:
+            return []
+        seen: List[str] = []
+        for dep in self._autofill.deployments:
+            if dep.get("model_name") != model_name:
+                continue
+            key = dep.get("litellm_params", {}).get("api_key", "")
+            if key and key not in seen:
+                seen.append(key)
+        return seen
+
+    def _pacer_for(self, api_key: str, *, free: bool) -> Any:
+        """Pacer matching the key's provider (NVIDIA NIM vs OpenRouter :free)."""
+        if free:
+            cap = self._autofill.openrouter_daily_cap if self._autofill else 50
+            return get_pacer(api_key, openrouter_free_config(cap))
         return get_pacer(api_key, nvidia_config())
 
     async def _pace(self, model_name: str, api_key: str) -> None:
-        pacer = self._pacer_for(model_name, api_key)
+        """Pace before dispatch.
+
+        Every key behind the group is paced, because LiteLLM's shuffle can
+        pick any of them; ``:free`` keys use the OpenRouter limits. Pacing is
+        the whole point of the harness, so a refusal here (e.g. daily cap)
+        propagates and the caller fails over instead of retrying.
+        """
+        if not api_key:
+            return
+        free = False
+        if self._autofill:
+            for dep in self._autofill.deployments:
+                params = dep.get("litellm_params", {})
+                if params.get("api_key") == api_key:
+                    free = params.get("api_base") == OPENROUTER_BASE_URL
+                    break
+        pacer = self._pacer_for(api_key, free=free)
         await pacer.acquire_async()
 
     # -- completion -------------------------------------------------------
@@ -170,14 +219,7 @@ class HermesRouter:
         """
         if scrub_enabled():
             messages, _counts = scrub_messages(messages)
-        # Find the api_key for pacing (first deployment of the group).
-        api_key = ""
-        if self._autofill:
-            for dep in self._autofill.deployments:
-                if dep.get("model_name") == model_name:
-                    api_key = dep["litellm_params"].get("api_key", "")
-                    break
-        if api_key:
+        for api_key in self._deployment_keys(model_name):
             await self._pace(model_name, api_key)
 
         if self._router is not None:

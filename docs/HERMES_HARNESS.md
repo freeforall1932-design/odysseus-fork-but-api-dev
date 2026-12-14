@@ -66,7 +66,37 @@ NIM namespaces drift — the router validates slugs against live
 | `routes/team_routes.py` | `POST /api/team/run` (SSE), `GET /api/team/runs`, `GET /api/team/roles`. |
 | `config/hermes_models.yaml` | Deployment groups, rpm caps, cooldowns, fallback chains (generated; edit `.env`). |
 
-Standalone twin: `hermes-lite-harness/` (same 8-file layout, Windows-ready).
+Standalone twin: `hermes-lite-harness/` (Windows-ready, flat imports). It is
+**generated** by `python scripts/sync_hermes_standalone.py` from the modules
+above — never edit the copies — and `scripts/sync_hermes_standalone.py --check`
+(run by `tests/test_hermes_standalone_twin.py`) fails the suite if the two
+drift. Odysseus-only helpers get shims there: `tls_compat.py` honours
+`LLM_CA_BUNDLE` / `LLM_INSECURE_SKIP_VERIFY`, and `llm_core_compat.py` turns
+the app's degraded fallback into a clear "install litellm" error.
+
+## Verified live path (not just the degraded one)
+
+`tests/test_hermes_router_e2e.py` boots a local OpenAI-compatible stub and
+drives the **real** `litellm.Router` through it (skipped when litellm is
+missing or below the pin). It asserts three things:
+
+1. a completion returns through `litellm.Router` (`degraded is False`);
+2. a `429` surfaces instead of being retried — exactly two dispatches, so
+   `num_retries=0` really does protect the `:free` daily cap;
+3. the pacer waited ≥ 1.60 s before the second dispatch (NVIDIA minimum
+   interval), i.e. pacing is applied per provider, not per group name.
+
+Pacing is decided from each deployment's `api_base`, so the OpenRouter `:free`
+deployments get 3.40 s / 18 RPM / daily-cap refusal while NIM keys get
+1.60 s / 38 RPM. Every key behind a routing group is paced, because LiteLLM's
+`simple-shuffle` may pick any of them.
+
+Reproduce by hand:
+
+```bash
+python /tmp/stub/stub_openai.py            # any OpenAI-compatible endpoint
+NVIDIA_API_KEY=nvapi-stub .venv/bin/python -m pytest tests/test_hermes_router_e2e.py -q
+```
 
 ## Council (Felix / PewDiePie-style)
 
@@ -90,8 +120,11 @@ instead of storming one. See `website/providers-auto-council.md`.
 ## Test
 
 ```bash
-python verify_harness.py
+python verify_harness.py                       # 8/8, no network, no keys
+cd hermes-lite-harness && python verify_harness.py   # 8/8, flat twin
 python -m pytest tests/test_hermes_pacer.py tests/test_hermes_models.py \
   tests/test_hermes_tools.py tests/test_hermes_harness.py \
-  tests/test_agent_team.py tests/test_hermes_router.py -q
+  tests/test_agent_team.py tests/test_hermes_router.py \
+  tests/test_hermes_router_e2e.py tests/test_hermes_routes.py \
+  tests/test_hermes_standalone_twin.py -q
 ```
