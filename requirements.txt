@@ -7,15 +7,18 @@ httpx
 certifi>=2026.10.23
 httpcore>=1.0,<2.0
 pydantic>=2.13.4
-pydantic-settings>=2.14.1
+pydantic-settings>=2.14.2
 SQLAlchemy
 pypdf
 pypdfium2
 # Pillow 13 fixes known image-processing advisories; keep local embeddings compatible.
 Pillow>=13.0.0
-faster-whisper
 pdfplumber
 beautifulsoup4
+# Resolve Soup Sieve DoS advisories (CVE-2026-126190, CVE-2026-126191,
+# CVE-2026-126193) and fail closed on Python <3.11.5 (soupsieve>=3.0.2
+# requires Python >=3.11.5; 4.0.0 was released 2026-11-03).
+soupsieve>=4.0.0
 charset-normalizer
 numpy
 # Vector store + local embeddings for RAG, semantic memory, and tool
@@ -55,14 +58,17 @@ mcp<2
 pyotp
 qrcode[pil]
 croniter
-pytest
-pytest-asyncio
-# starlette.testclient prefers httpx2 since Starlette 1.2.0 and warns on every
-# TestClient import when only classic httpx is present. Runtime code keeps
-# using `httpx` above; this is test-client only.
-httpx2
 # DATABASE_URL defaults to sqlite (core/database.py), but when pointed at an
-# external Postgres, SQLAlchemy's postgresql dialect imports psycopg2 inside
+# external Postgres, core.database selects the packaged psycopg2 driver inside
 # create_engine() and raises ModuleNotFoundError if missing. -binary avoids
 # needing libpq-dev/pg_config on the host/image to compile it.
 psycopg2-binary
+# Hermes Lite harness (src/hermes_*.py): LiteLLM Router embedded in-process.
+# Security pin: >=1.100.4. Never the compromised 2026-03-24 releases
+# 1.82.7/1.82.8, and not the mandated 1.82.9 floor either: it still admits 20
+# published litellm advisories (4 critical, incl. SSTI and MCP auth bypass).
+# 1.100.4 closes the newest one (GHSA-7hp6-4w63-5g45).
+# tests/test_litellm_pin_advisories.py fails if the floor drifts.
+# The harness degrades to llm_core when absent.
+litellm>=1.100.4
+rich

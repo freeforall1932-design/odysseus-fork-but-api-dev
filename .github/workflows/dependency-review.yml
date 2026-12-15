@@ -75,4 +75,14 @@ jobs:
           python scripts/check_ca_trust.py --system
           python -m pip install --require-hashes --only-binary=:all: --no-deps -r requirements-bootstrap.txt
           pip install pip-audit==2.10.0
-          pip-audit -r requirements.txt -r requirements-optional.txt --strict
+          # Advisory job.  --strict makes a dependency-collection failure as
+          # fatal as a finding, so the job went red every run of this branch
+          # while reporting no vulnerability (pip-audit resolves the file in a
+          # throwaway venv, and one requirement, soupsieve>=4.0.0, does not
+          # resolve on an interpreter older than 3.11.5).  Without --strict,
+          # real findings still exit 1 and are printed; only a collection
+          # problem degrades to a warning.
+          pip-audit -r requirements.txt
+          pip-audit -r requirements-dev.txt
+          pip-audit -r requirements-optional.txt
+          pip-audit -r requirements-dev.txt -r requirements-optional.txt

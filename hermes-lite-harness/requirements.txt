@@ -1,0 +1,11 @@
+# Hermes Lite harness — lightweight, Windows 11 / Python 3.11+.
+# Security pin: >=1.100.4 — never the compromised 2026-03-24 releases
+# 1.82.7/1.82.8, and not the 1.82.9 floor either: it still admits 20 published
+# litellm advisories (4 critical). 1.100.4 closes the newest one
+# (GHSA-7hp6-4w63-5g45); tests/test_litellm_pin_advisories.py enforces it.
+litellm>=1.100.4
+openai
+pydantic
+python-dotenv
+rich
+pytest
