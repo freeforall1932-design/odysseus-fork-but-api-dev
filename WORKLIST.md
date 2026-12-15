@@ -279,7 +279,8 @@ sized for one sitting.
 - [x] The chat/agent path uses `key_pool` cooldowns but no min-interval. Shipped `src/llm_pacing.py` + `_pace_dispatch()` in `llm_core` (non-stream and stream), per key, for hosts with a published limit (OpenRouter `:free`, NVIDIA NIM, Groq). Local/paid hosts are never paced.
 - [x] Keep behaviour when pacing is disabled (`ODYSSEUS_LLM_PACING=0`): the pacer is a no-op, not a hang; a spent `:free` daily budget surfaces as `429` before dispatch.
 - [x] Tests: `tests/test_llm_pacing.py` (policy) + `tests/test_llm_core_pacing_wiring.py` (both call sites, cap → 429, disabled path, local host untouched). Full llm_core/key_pool sweep: 0 new failures vs the pre-change baseline.
-- [ ] Still open: surface per-endpoint pacing in the provider hub card (pairs with E4), and decide whether a paced `429` should rotate to another key instead of failing the turn.
+- [ ] Still open: surface per-endpoint pacing in the provider hub card (pairs with E4).
+- [x] Paced-path `429` policy: rotate to another credential for the same endpoint when the key pool has one; `llm_call_async()` and streaming call `_rotate_nonstream_key()` / `_rotate_stream_key()` on provider 429s, with bounded retry attempts. If no alternate key remains, the turn fails normally. Key-pool 429 rotation is covered by `tests/test_key_pool.py`; a direct llm_core pacing + alternate-key integration test remains desirable.
 
 **E3 — Council becomes the "council" half of the goal** · M · `src/council.py`, `routes/auto_routes.py`
 - [x] Council fanout walks keys/tiers instead of storming one endpoint: every call goes through `llm_core` (paced per key by `src/llm_pacing.py`), and each member carries `fallbacks` (plus `chair_fallbacks`) tried in order on failure/cap/refusal — `_safe_call_chain` in `src/council.py`, sanitized server-side in `routes/auto_routes.py`. Member/chair events now carry `answered_ref`; the pane shows "fallback: <model>".
