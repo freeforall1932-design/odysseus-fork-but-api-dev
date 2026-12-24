@@ -89,8 +89,10 @@ export const explore = actions(() => {
     acts.push({ PressKey: { code: 13 } });
   }
 
-  acts.push({ ScrollDown: { origin: { x: 512, y: 400 }, distance: 300 } });
-  acts.push({ ScrollUp: { origin: { x: 512, y: 400 }, distance: 300 } });
+  // Bombadil 0.9: ScrollDown/ScrollUp replaced by a single Scroll action
+  // (positive delta.y = down, negative delta.y = up).
+  acts.push({ Scroll: { origin: { x: 512, y: 400 }, delta: { x: 0, y: 300 } } });
+  acts.push({ Scroll: { origin: { x: 512, y: 400 }, delta: { x: 0, y: -300 } } });
   acts.push("Wait");
 
   return acts;
