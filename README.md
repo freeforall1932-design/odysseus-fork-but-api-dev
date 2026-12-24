@@ -12,6 +12,8 @@
   <a href="website/providers-auto-council.md">Providers / Auto / Council</a> ·
   <a href="docs/CHATBOX_AI.md">Chatbox AI</a> ·
   <a href="docs/KEY_POOL.md">Key rotation</a> ·
+  <a href="docs/HERMES_HARNESS.md">Hermes harness</a> ·
+  <a href="docs/AGENT_TEAM.md">Agent team</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="ROADMAP.md">Roadmap</a>
 </p>
@@ -34,10 +36,11 @@
 git clone https://github.com/odysseus-dev/odysseus.git
 cd odysseus
 cp .env.example .env
+# Set ODYSSEUS_ADMIN_PASSWORD in .env before first boot.
 docker compose up -d --build
 ```
 
-Open `http://localhost:7011` when the containers are healthy. The first admin password is printed in `docker compose logs odysseus`.
+Open `http://localhost:7011` when the containers are healthy. Set `ODYSSEUS_ADMIN_PASSWORD` before first boot when using the standalone dependency image. See the [container startup guide](docs/container-startup.md) for credential retrieval, upgrade preparation and failure recovery.
 
 The compose files pull the official multi-arch image `ghcr.io/odysseus-dev/odysseus` (published by CI on every push to `main` and `dev`) and only build locally if the pull fails — so this also works on hosts without a build toolchain, e.g. as a [Portainer](https://www.portainer.io/) stack.
 
@@ -55,6 +58,10 @@ Native installs, GPU notes, Windows/macOS instructions, HTTPS, and configuration
 - **Bring your own keys** — provider onboarding, Chatbox AI license keys, Auto routing and a
   Council of models; an endpoint can hold a whole pool of keys and rotate to the next one when a
   key is rate-limited or out of quota, continuing the same answer mid-sentence.
+- **Hermes harness + Agent team** — paced multi-API orchestrator (NVIDIA NIM 38 RPM / OpenRouter
+  `:free` 18 RPM, `num_retries=0`, auto-fill from `.env`) with a ReAct tool loop and an
+  architect → implementer → reviewer team over one shared brief. See
+  [`docs/HERMES_HARNESS.md`](docs/HERMES_HARNESS.md) and [`docs/AGENT_TEAM.md`](docs/AGENT_TEAM.md).
 - **Cookbook** — hardware-aware model recommendations, downloads, and serving.
 - **Deep Research** — multi-step web research with source reading and report generation.
 - **Compare** — blind side-by-side model testing and synthesis.

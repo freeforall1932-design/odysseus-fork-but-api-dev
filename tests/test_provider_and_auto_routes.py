@@ -474,3 +474,73 @@ def test_auto_hint_mirrors_agent_mode_workspace_heuristic():
     # The hint must feed the router from the mirror, not from a stale ad-hoc pattern.
     assert "const _autoWorkspaceIntent = !isIncognitoForSend && detectWorkspaceAgentIntent(msg);" in source
     assert "WORKSPACE_AGENT_INTENT_RE" not in source
+
+
+# ---- E3: build my council + fallbacks in council runs -----------------------------------------------
+def test_council_build_autofills_from_the_saved_pool(env):
+    state, c = env
+    save_pool(c)
+    r = c.post("/api/council/build", json={"members": 3, "mode": "fanout", "rounds": 1})
+    assert r.status_code == 200
+    d = r.json()
+    assert len(d["members"]) == 3
+    assert len({m["ref"] for m in d["members"]}) == 3          # distinct models
+    assert d["chair"] in [m["ref"] for m in d["members"]] or d["chair"]
+    assert d["estimate"]["calls"] == 4                          # 3 members + chair
+    assert d["rpm"]["distinct_models"] == 3
+    assert isinstance(d["note"], str) and d["note"]
+
+    # keep-local is hard: only the local endpoint is eligible.
+    r = c.post("/api/council/build", json={"members": 2, "keep_local": True})
+    d = r.json()
+    assert {m["ref"] for m in d["members"]} == {"loc::qwen3:4b"}
+    assert d["chair"] == "loc::qwen3:4b"
+
+
+def test_council_build_marks_unavailable_endpoints_and_handles_no_pool(env):
+    state, c = env
+    r = c.post("/api/council/build", json={"members": 2})      # empty pool
+    assert r.status_code == 200 and r.json()["members"] == []
+    save_pool(c)
+    state["index"].pop("or")                                    # endpoint removed
+    d = c.post("/api/council/build", json={"members": 2}).json()
+    assert all(not m["ref"].startswith("or::") for m in d["members"])
+    assert d["chair"] == "loc::qwen3:4b"
+
+
+def test_council_run_uses_member_and_chair_fallbacks(env):
+    state, c = env
+    state["replies"]["meta/llama:free"] = RuntimeError("capped")
+    body = {
+        "question": "Q", "mode": "fanout",
+        "members": [{"ref": "or::meta/llama:free", "persona": "researcher",
+                     "fallbacks": ["or::qwen/coder:free", "loc::qwen3:4b", "ghost::gone"]}],
+        "chair": "or::meta/llama:free", "chair_fallbacks": ["loc::qwen3:4b"],
+    }
+    r = c.post("/api/council/run", json=body)
+    events, done = sse(r)
+    assert r.status_code == 200 and done
+    member = [e for e in events if e["type"] == "member"][0]
+    assert member["ok"] is True and member["answered_ref"] == "or::qwen/coder:free"
+    chair = [e for e in events if e["type"] == "chair"][0]
+    assert chair["answered_ref"] == "loc::qwen3:4b"
+    models = [call["model"] for call in state["llm"]]
+    assert "qwen/coder:free" in models and "qwen3:4b" in models
+    # The removed endpoint was dropped from the chain instead of raising.
+    assert "gone" not in " ".join(m for m in models)
+
+
+def test_council_run_drops_cloud_fallbacks_under_keep_local(env):
+    state, c = env
+    state["replies"]["qwen3:4b"] = RuntimeError("down")
+    body = {
+        "question": "Q", "mode": "fanout", "keep_local": True,
+        "members": [{"ref": "loc::qwen3:4b", "persona": "researcher",
+                     "fallbacks": ["or::qwen/coder:free"]}],
+        "chair": "loc::qwen3:4b", "chair_fallbacks": ["or::meta/llama:free"],
+    }
+    r = c.post("/api/council/run", json=body)
+    events, done = sse(r)
+    assert r.status_code == 200 and done
+    assert all(call["url"].startswith("http://loc.") for call in state["llm"])
+    assert events[-1]["type"] == "error"                   # the only seat failed, no cloud fallback

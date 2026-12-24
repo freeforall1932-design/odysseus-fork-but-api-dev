@@ -67,11 +67,19 @@ class CouncilBody(BaseModel):
     mode: str = "debate"
     members: List[Dict[str, Any]] = Field(..., min_length=1, max_length=cn.MAX_MEMBERS)
     chair: str = Field(..., max_length=300)
+    chair_fallbacks: List[str] = Field(default_factory=list, max_length=8)
     rounds: int = Field(2, ge=1, le=cn.MAX_ROUNDS)
     worker: str = Field("", max_length=300)
     draft: str = Field("", max_length=20000)
     skill: str = Field("", max_length=120)         # a skill NAME from the user's skill library
     skill_scope: str = "chair"                      # chair | all
+    keep_local: Optional[bool] = None
+
+
+class BuildCouncilBody(BaseModel):
+    members: int = Field(4, ge=1, le=cn.MAX_MEMBERS)
+    mode: str = "debate"
+    rounds: int = Field(2, ge=1, le=cn.MAX_ROUNDS)
     keep_local: Optional[bool] = None
 
 
@@ -270,6 +278,24 @@ def setup_auto_routes(skills_manager=None) -> APIRouter:
             raise HTTPException(400, f"mode must be one of {', '.join(cn.MODES)}")
         return cn.plan(body.mode, body.members, body.rounds)
 
+    @router.post("/council/build")
+    def council_build(request: Request, body: BuildCouncilBody):
+        """One-click "Build my council" from the saved Auto pool (Track E3)."""
+        owner = require_api_token_scope(request, "chat")
+        if body.mode not in cn.MODES:
+            raise HTTPException(400, f"mode must be one of {', '.join(cn.MODES)}")
+        pool, settings = _stored(owner)
+        index = _endpoint_index(owner)
+        shown = []
+        for e in pool:
+            info = index.get(e["endpoint_id"])
+            shown.append({**e, "available": info is not None,
+                          "local": bool(info and info["local"])})
+        keep_local = settings["keep_local_default"] if body.keep_local is None else body.keep_local
+        built = cn.build_council(shown, members=body.members, mode=body.mode,
+                                 rounds=body.rounds, keep_local=keep_local)
+        return built
+
     @router.post("/council/run")
     async def council_run(request: Request, body: CouncilBody):
         owner = require_api_token_scope(request, "chat")
@@ -297,6 +323,24 @@ def setup_auto_routes(skills_manager=None) -> APIRouter:
                 raise HTTPException(400, f"Model not available: {model or ref}")
             if keep_local and not index[ep_id]["local"]:
                 raise HTTPException(409, f"Keep-local is on, but {model} is a cloud model. Use offline models only, or turn keep-local off.")
+
+        # Fallback refs are best-effort: drop any whose endpoint disappeared or
+        # that keep-local forbids rather than failing the whole run.
+        def _usable_fallbacks(raw_refs, primary):
+            out = []
+            for ref in raw_refs or []:
+                ep_id, model = ar.split_ref(ref)
+                if not ep_id or not model or ref == primary or ep_id not in index:
+                    continue
+                if keep_local and not index[ep_id]["local"]:
+                    continue
+                if ref not in out:
+                    out.append(ref)
+            return out
+
+        for m in cfg.members:
+            m.fallbacks = _usable_fallbacks(m.fallbacks, m.ref)
+        cfg.chair_fallbacks = _usable_fallbacks(cfg.chair_fallbacks, cfg.chair)
 
         call = _make_call(owner)
 
