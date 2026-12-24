@@ -121,9 +121,17 @@ def setup_provider_routes() -> APIRouter:
             # Inside Docker, "localhost" is the container; reuse the app's own rewrite so Ollama / LM Studio
             # and custom OpenAI-compatible services on the host are reachable as they are when added manually.
             # Classify the actual entered address; a local preset can be overridden with a remote URL.
+            # Best-effort, and independently: a failure to classify must not
+            # suppress the rewrite (or vice versa). The helpers are imported
+            # at call time so this module never binds a stale/partial
+            # `routes.model_routes` at import time (see WORKLIST B13).
             try:
-                from routes.model_routes import _classify_endpoint, _rewrite_loopback_for_docker
+                from routes.model_routes import _classify_endpoint
                 local = local or _classify_endpoint(base, "auto") == "local"
+            except Exception:  # pragma: no cover - best effort only
+                logger.debug("endpoint classification unavailable", exc_info=True)
+            try:
+                from routes.model_routes import _rewrite_loopback_for_docker
                 base = _rewrite_loopback_for_docker(base)
             except Exception:  # pragma: no cover - best effort only
                 logger.debug("loopback rewrite unavailable", exc_info=True)

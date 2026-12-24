@@ -68,17 +68,36 @@ def test_custom_provider_uses_the_typed_address(prov):
     assert r.json()["local"] is False
 
 
-def test_local_provider_goes_through_the_docker_loopback_rewrite(prov, monkeypatch):
+def _patch_loopback_rewrite(monkeypatch):
+    """Patch the rewrite helper where the handler resolves it at call time.
+
+    The handler does a runtime ``from routes.model_routes import ...``, so
+    patching only the module object bound here can miss if another test has
+    left ``sys.modules`` and the ``routes`` package attribute pointing at
+    different module objects (WORKLIST B13). Pin both identities to the
+    patched module for the duration of the test.
+    """
+    import sys
+
     import routes.model_routes as model_routes
-    monkeypatch.setattr(model_routes, "_rewrite_loopback_for_docker", lambda url, **kw: url.replace("localhost", "host.docker.internal"))
+
+    monkeypatch.setattr(
+        model_routes, "_rewrite_loopback_for_docker",
+        lambda url, **kw: url.replace("localhost", "host.docker.internal"),
+    )
+    monkeypatch.setitem(sys.modules, "routes.model_routes", model_routes)
+    return model_routes
+
+
+def test_local_provider_goes_through_the_docker_loopback_rewrite(prov, monkeypatch):
+    _patch_loopback_rewrite(monkeypatch)
     state, c = prov
     assert c.post("/api/providers/models", json={"provider": "ollama"}).status_code == 200
     assert state["calls"][0][2] == "http://host.docker.internal:11434/v1"
 
 
 def test_custom_loopback_url_uses_docker_host_rewrite_too(prov, monkeypatch):
-    import routes.model_routes as model_routes
-    monkeypatch.setattr(model_routes, "_rewrite_loopback_for_docker", lambda url, **kw: url.replace("localhost", "host.docker.internal"))
+    _patch_loopback_rewrite(monkeypatch)
     state, c = prov
     r = c.post("/api/providers/models", json={"provider": "custom", "base_url": "http://localhost:9000/v1"})
     assert r.status_code == 200
