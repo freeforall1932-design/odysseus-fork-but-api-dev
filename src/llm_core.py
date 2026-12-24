@@ -2769,6 +2769,9 @@ async def _pace_dispatch(url: str, headers, model: str, workload: str) -> None:
     equivalent, so chat/agent turns stop bursting free tiers. Never raises
     except on an exhausted ``:free`` daily budget, which the caller turns into
     the same 429 it would have received anyway — before spending the request.
+    That daily cap is *per key* (the pacer is keyed by credential), so callers
+    first offer the 429 to the key pool via ``_rotate_after_local_cap`` and
+    only surface it when no other pooled key is available.
     """
     try:
         from src import llm_pacing
@@ -2785,6 +2788,34 @@ async def _pace_dispatch(url: str, headers, model: str, workload: str) -> None:
         if isinstance(exc, DailyCapExceeded):
             raise HTTPException(429, str(exc))
         logger.debug("llm pacing skipped (%s)", type(exc).__name__)
+
+
+def _rotate_after_local_cap(headers, url, exc, tried):
+    """Next credential's headers after a *local* daily-cap refusal, or None.
+
+    `_pace_dispatch` refuses before any request is spent, but the refusal is
+    scoped to the current key's own pacer budget. A pooled sibling key has a
+    fresh budget, so — exactly like a provider-returned 429 — the request
+    should be offered to the next key before the 429 is surfaced. Returns
+    ``None`` when the pool has no other key (single-key endpoints keep the
+    plain 429 path). Rotation failures must never break the call, so every
+    error here degrades to ``None``.
+    """
+    try:
+        from src import key_pool
+    except Exception:  # pragma: no cover - rotation is optional
+        return None
+    try:
+        current = key_pool.current_key(headers)
+        rotated = key_pool.rotate_headers(
+            headers, url, status=429, body=str(exc), tried=tried,
+        )
+    except Exception:  # pragma: no cover - rotation must never break the call
+        logger.debug("local-cap key rotation failed", exc_info=True)
+        return None
+    if rotated and current:
+        tried.append(current)
+    return rotated
 
 
 def _rotate_nonstream_key(headers, url, response, tried):
@@ -3032,7 +3063,20 @@ async def llm_call_async(
     while attempt < max_retries:
         attempt += 1
         start = time.time()
-        await _pace_dispatch(target_url, h, model, workload)
+        try:
+            await _pace_dispatch(target_url, h, model, workload)
+        except HTTPException as pace_exc:
+            # Local daily cap on this key: offer the request to the next
+            # pooled key (fresh pacer budget) before surfacing the 429,
+            # mirroring the provider-429 rotation below. Nothing was
+            # dispatched yet, so no request is spent on the capped key.
+            if pace_exc.status_code != 429 or attempt >= max_retries:
+                raise
+            rotated = _rotate_after_local_cap(h, target_url, pace_exc, tried_keys)
+            if rotated is None:
+                raise
+            h = rotated
+            continue
         try:
             async with _local_model_slot(target_url, model, workload):
                 note_model_activity(target_url, model)
@@ -3255,7 +3299,22 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: Op
 
     while True:
         rotated = False
-        await _pace_dispatch(target_url, active_headers, model, workload)
+        try:
+            await _pace_dispatch(target_url, active_headers, model, workload)
+        except HTTPException as pace_exc:
+            # Local daily cap on this key, before anything was sent on this
+            # iteration: rotate like a pre-output provider error. A partial
+            # tool stream must never restart (double execution), so renewal
+            # is refused once tools have emitted — same guard as below.
+            if pace_exc.status_code != 429 or tool_emitted:
+                raise
+            rotated_headers = _rotate_after_local_cap(
+                active_headers, url, pace_exc, tried_keys,
+            )
+            if rotated_headers is None:
+                raise
+            active_headers = rotated_headers
+            continue
         async with _local_model_slot(target_url, model, workload):
             from src.agent_runtime.authority import active_request_authority
 

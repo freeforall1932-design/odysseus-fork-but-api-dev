@@ -82,7 +82,16 @@ jobs:
           # resolve on an interpreter older than 3.11.5).  Without --strict,
           # real findings still exit 1 and are printed; only a collection
           # problem degrades to a warning.
-          pip-audit -r requirements.txt
-          pip-audit -r requirements-dev.txt
-          pip-audit -r requirements-optional.txt
-          pip-audit -r requirements-dev.txt -r requirements-optional.txt
+          # Audit every manifest even when an earlier one finds something:
+          # under `set -e` the first nonzero exit would abort the step and
+          # the remaining requirements files would never be scanned, hiding
+          # findings behind the first failure. Collect the aggregate status
+          # and exit with it at the end (the job itself is advisory /
+          # continue-on-error, so this only affects report completeness).
+          set +e
+          audit_status=0
+          pip-audit -r requirements.txt || audit_status=1
+          pip-audit -r requirements-dev.txt || audit_status=1
+          pip-audit -r requirements-optional.txt || audit_status=1
+          pip-audit -r requirements-dev.txt -r requirements-optional.txt || audit_status=1
+          exit "$audit_status"
