@@ -1,6 +1,11 @@
 # Both stages need the fixed native decoder, including curl in the builder and
 # distro Node in the runtime. A cached Python base may predate the Debian fix.
-FROM python:3.15.1-slim AS brotli-base
+# Pinned to 3.14.x: native dependencies (pydantic-core, onnxruntime via
+# fastembed, tokenizers) publish cp314 wheels but no cp315 wheels yet, so
+# PR #25's 3.15.1 base fails at `pip install -r requirements.txt` in the
+# image build. Revisit when those wheels land — see
+# docs/NEXT_SESSION_HANDOFF_DEPENDABOT.md.
+FROM python:3.14.10-slim AS brotli-base
 COPY scripts/check_brotli.py /usr/local/bin/check-brotli.py
 COPY scripts/check_ca_trust.py /usr/local/bin/check-ca-trust.py
 # Check inherited trust before the first HTTPS package request, retaining Debian's

@@ -41,7 +41,7 @@ Instead, on one branch, in this order:
 | #30 pip | `requirements.txt` (certifi/httpcore/pydantic/pydantic-settings block) | upstream had itself raised `pydantic-settings` to `>=2.14.2` | take Dependabot's higher floors wholesale (all ≥ upstream's) |
 | #30 pip | `requirements-dev.txt` | upstream added `httpx2` + `playwright==1.62.0` below the bumped `pytest-xdist` line | `pytest-xdist>=3.9.0` **and** keep upstream lines; also aligned Python `playwright==1.66.1` with the JS `@playwright/test ^1.66.1` bump (PyPI latest is 1.66.1; Dependabot missed the Python pin) |
 | #30 pip | `requirements.txt` `mcp<2 → mcp<3` | **deliberately reverted — see below** | kept `mcp<2` |
-| #25 Docker | `Dockerfile` `FROM` line | upstream `python:3.14.10-slim` vs Dependabot `python:3.15.1-slim` | combined = `3.15.1-slim` (one line; see risk note) |
+| #25 Docker | `Dockerfile` `FROM` line | upstream `python:3.14.10-slim` vs Dependabot `python:3.15.1-slim` | initially `3.15.1-slim`, then **fallback taken** after CI: see deviation 2 below |
 | #1 | `Odysseus API model team kit.zip` (repo root) | duplicate of tracked source | removed — see below |
 
 ## Deliberate deviations from the Dependabot PRs (read before re-opening them)
@@ -53,12 +53,18 @@ Instead, on one branch, in this order:
    when the servers are migrated together. Accepting `<3` would install the
    breaking line on fresh installs. Kept `<2` with an explanatory comment in
    `requirements.txt`. This needs a dedicated migration PR, not a grouped bump.
-2. **Docker base `3.15.1-slim` accepted as-is (PR #25), with a one-line
-   fallback.** No test pins the base image version. The gate is the image
-   build (`container-trivy.yml` builds without pushing; `docker-publish.yml`
-   on merge). If a wheel build in the builder stage fails specifically on
-   3.15, revert only the `FROM` line to upstream's `3.14.10-slim` — that
-   cannot re-conflict, nothing else moved.
+2. **Docker base reverted to `3.14.10-slim` (PR #25 partially declined).**
+   The combined branch first took Dependabot's `3.15.1-slim`, and CI's
+   `container-trivy` build failed at `pip install -r requirements.txt`.
+   Root cause (verified against PyPI on 2026-12-24): the native wheels for
+   this requirement set exist for cp314 but not cp315 — e.g.
+   `pydantic-core` 2.41.5, `onnxruntime` 1.32.0 (pulled in by `fastembed`)
+   and `tokenizers` 1.0.0 all ship manylinux cp314 x86_64 wheels and zero
+   cp315 ones, so pip cannot install them on 3.15. No test pins the base
+   version. Fix: `FROM` line back to upstream's `3.14.10-slim` (with an
+   explanatory comment in the `Dockerfile`); every pip bump from #30 stays,
+   since they install fine on 3.14. Dependabot will re-propose 3.15.x —
+   ignore/revisit only once cp315 wheels for the above exist.
 3. **Python `playwright` aligned to `1.66.1`** (see table). Beyond #30's
    scope, justified by #28's JS bump to the same version.
 4. **Issue #1 ZIP removal.** The tracked source tree has been the source of
@@ -88,14 +94,21 @@ Instead, on one branch, in this order:
 - `litellm>=1.100.4` security pin untouched (`tests/test_litellm_pin_advisories.py`
   requirements); no test pins the other version floors changed here.
 - **Not run here:** full pytest (sandbox Python is 3.11.2; the suite needs
-  ≥3.11.5 — pre-existing, noted in PR #27) and the Docker image build.
-  CI on the combined PR is the real gate for both.
+  ≥3.11.5 — pre-existing, noted in PR #27). CI on the combined PR is the
+  real gate for the full suite and the Docker build — and it did its job:
+  the first combined head failed `container-trivy` at the pip-install step
+  on Python 3.15.1, which is how the cp315-wheel gap (deviation 2) was
+  caught. Some pytest shards were already red on PR #27 itself (2/6, 3/6,
+  6/6 in its latest run, plus the advisory `pip-audit` job) — the combined
+  branch inherits upstream-sync redness; compare shard-for-shard against
+  #27 before attributing a failure to the Dependabot bumps.
 
 ## After the combined PR merges
 
 1. Confirm GitHub auto-marked #25/#27/#28/#29/#30 merged (heads are ancestors).
    If any shows still-open, close it manually with "Superseded by #<combined>".
-2. Watch the first post-merge runs: `container-trivy` (Docker 3.15.1 build),
+2. Watch the first post-merge runs: `container-trivy` (Docker build on the
+   `3.14.10-slim` base — see deviation 2 for why it is not 3.15.1 yet),
    `upstream-sync` (should see `57c3bcea` in `main` and close #24 itself),
    and Dependabot (should **not** recreate #28/#29/#30 bumps; it may re-propose
    `mcp` alone — that is the migration decision above, not a regression).
