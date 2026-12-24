@@ -175,20 +175,35 @@ Instead, on one branch, in this order:
   the first combined head failed `container-trivy` at the pip-install step
   on Python 3.15.1, which is how the cp315-wheel gap (deviation 2) was
   caught; after the fallback, `container-trivy` passes.
-- **CI state at consolidation time (combined-PR head `84b77710`):** passing —
+- **CI state at consolidation time (combined-PR head `1151c902`):** passing —
   Trivy (advisory), hadolint, zizmor, actionlint, gitleaks, JS syntax,
   Python syntax, native-node + Chromium regressions (4/4), SearXNG, pytest
-  shards 1/6 + 4/6. Failing — pytest shards 2/6, 3/6, 6/6 (identical on
-  PR #27 itself, i.e. inherited upstream-sync redness), 5/6 (passed once on
-  #27, failed twice on the combined branch — **unresolved delta, needs the
-  failed-test names from the job log**), and the advisory `pip-audit` job
-  (also failing on #27; known `continue-on-error` noise per `SESSION_HANDOFF.md`).
+  shard 4/6 always, plus 1/6 or 2/6 depending on the run (they swapped
+  pass/fail between heads — flapping/order-dependent tests, cf. WORKLIST
+  B13). Failing consistently — pytest shards 3/6, 6/6 (identical on PR #27
+  itself, i.e. inherited upstream-sync redness) and 5/6 (passed once on #27,
+  failed three times on the combined branch — **unresolved delta, needs the
+  failed-test names from the job log**, which this sandbox cannot download:
+  GitHub's log/artifact blob hosts are outside its egress allowlist).
+  Advisory `pip-audit` still fails (also on #27; `continue-on-error` noise
+  per `SESSION_HANDOFF.md`) — note its runtime roughly doubled after the
+  all-manifests fix, evidencing that every requirements file is now scanned.
   Most `>=` floors in #30 already resolved to the same latest versions on
   #27's fresh installs, so the only behavioural deltas in the pytest jobs
   are Python `playwright` 1.62.0→1.66.1 (now matching the JS browser
   revision; launch check passes) and `pytest-xdist` ≥3.9 (not used by the
   shard jobs, which run without `-n`). Compare shard-for-shard against #27
   before attributing a failure to the Dependabot bumps.
+- **Original-handoff review concerns (closed in `1151c902`):** (1) local
+  daily-cap refusals in `llm_core` now rotate to the next pooled key before
+  surfacing 429 (both non-stream and stream paths; 3 new tests in
+  `tests/test_llm_core_pacing_wiring.py`, 8/8 pass locally); (2)
+  `dependency-review.yml` pip-audit audits all manifests with aggregate
+  exit status instead of aborting on the first finding under `set -e`.
+- **PR #25 recommendation (posted on #25):** hold Python 3.15 until
+  cp315 wheels exist for `onnxruntime`/`pydantic-core`/`tokenizers`
+  (option (a) of the original handoff); combined branch keeps
+  `3.14.10-slim`.
 
 ## After the combined PR merges
 
