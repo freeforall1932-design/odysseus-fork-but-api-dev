@@ -98,10 +98,21 @@ Instead, on one branch, in this order:
   real gate for the full suite and the Docker build — and it did its job:
   the first combined head failed `container-trivy` at the pip-install step
   on Python 3.15.1, which is how the cp315-wheel gap (deviation 2) was
-  caught. Some pytest shards were already red on PR #27 itself (2/6, 3/6,
-  6/6 in its latest run, plus the advisory `pip-audit` job) — the combined
-  branch inherits upstream-sync redness; compare shard-for-shard against
-  #27 before attributing a failure to the Dependabot bumps.
+  caught; after the fallback, `container-trivy` passes.
+- **CI state at consolidation time (combined-PR head `84b77710`):** passing —
+  Trivy (advisory), hadolint, zizmor, actionlint, gitleaks, JS syntax,
+  Python syntax, native-node + Chromium regressions (4/4), SearXNG, pytest
+  shards 1/6 + 4/6. Failing — pytest shards 2/6, 3/6, 6/6 (identical on
+  PR #27 itself, i.e. inherited upstream-sync redness), 5/6 (passed once on
+  #27, failed twice on the combined branch — **unresolved delta, needs the
+  failed-test names from the job log**), and the advisory `pip-audit` job
+  (also failing on #27; known `continue-on-error` noise per `SESSION_HANDOFF.md`).
+  Most `>=` floors in #30 already resolved to the same latest versions on
+  #27's fresh installs, so the only behavioural deltas in the pytest jobs
+  are Python `playwright` 1.62.0→1.66.1 (now matching the JS browser
+  revision; launch check passes) and `pytest-xdist` ≥3.9 (not used by the
+  shard jobs, which run without `-n`). Compare shard-for-shard against #27
+  before attributing a failure to the Dependabot bumps.
 
 ## After the combined PR merges
 
