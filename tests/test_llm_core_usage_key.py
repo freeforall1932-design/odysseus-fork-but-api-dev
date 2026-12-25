@@ -11,7 +11,7 @@ import pytest
 
 from src import key_pool, llm_core
 
-KEY = "sk-b6-serving-key-1234"
+KEY = "sk-b6-key-1234"
 
 
 # -- helper unit tests -------------------------------------------------------

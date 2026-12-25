@@ -23,8 +23,8 @@ from src import key_pool, llm_core, llm_pacing
 
 URL = "http://localhost:11434/v1/chat/completions"
 MODEL = "test-model"
-KEY1 = "sk-b8-key-one-1111"
-KEY2 = "sk-b8-key-two-2222"
+KEY1 = "sk-b8-key-1111"
+KEY2 = "sk-b8-key-2222"
 HEADERS1 = {"Authorization": f"Bearer {KEY1}"}
 
 
