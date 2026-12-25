@@ -341,7 +341,8 @@ LiteLLM-proxy configuration for an Oracle Cloud Always Free instance, serving a 
 backend and a 400-entity NPC/world simulation from two budgeted virtual keys. **Nothing here is
 deployed and nothing has been run.** The full deployment design, captured config and ops
 checklist live in `freeforall1932-design/dionysus` (`workbench/projects/litellm-gateway/`,
-PR #21); this track keeps only the items that touch this repo.
+PR #21); this track keeps only the items that touch this repo. Start with
+`GATEWAY_HANDOFF.md` (repo root) for the sequenced brief and the owner's hard constraints.
 
 This is a **second** LiteLLM, separate from the one this repo embeds (`src/hermes_router.py`).
 The embedded router serves this app's own chat/agent/council traffic and is unchanged by any of

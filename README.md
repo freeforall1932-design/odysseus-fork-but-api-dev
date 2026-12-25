@@ -15,6 +15,7 @@
   <a href="docs/HERMES_HARNESS.md">Hermes harness</a> ·
   <a href="docs/AGENT_TEAM.md">Agent team</a> ·
   <a href="docs/ORACLE_A1_LITELLM_GATEWAY.md">Standalone LiteLLM gateway</a> ·
+  <a href="GATEWAY_HANDOFF.md">Gateway handoff</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="ROADMAP.md">Roadmap</a>
 </p>
