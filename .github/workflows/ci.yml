@@ -426,10 +426,13 @@ jobs:
 
           failed = []
           for case in root.iter("testcase"):
-              if any(child.tag in ("failure", "error") for child in case):
-                  failed.append(f"{case.get('classname')}::{case.get('name')}")
-          for name in failed[:48]:
-              print(f"::error title=Failed test (temporary diagnostic)::{esc(name)}")
+              for child in case:
+                  if child.tag in ("failure", "error"):
+                      name = f"{case.get('classname')}::{case.get('name')}"
+                      failed.append(name)
+                      detail = esc((child.text or "").strip())[:1500]
+                      print(f"::error title=Failed test (temporary diagnostic)::{esc(name)}%0A{detail}")
+                      break
           summary = esc(", ".join(failed))[:3000]
           print(f"::error title=Shard failures (temporary diagnostic)::count={len(failed)} {summary}")
           PY
