@@ -99,9 +99,9 @@ The litellm pin question is resolved in `docs/LITELLM_PIN_RESEARCH.md` (shipped 
 - [ ] The sync path (`llm_call`, `llm_call_with_fallback`) has no pool hook: a scheduled job that uses it still dies on a 429. Either route it through `llm_call_async` or wrap it in the same retry loop.
 - [ ] Tests mirroring the async ones.
 
-**B8 — `200 + {"error": ...}` responses** · S (accounting fixed, rotation pending)
+**B8 — `200 + {"error": ...}` responses** · S (accounting fixed, rotation pending) — done
 - [x] Accounting: the key is no longer marked successful when the body carries an error (`_note_key_failure`).
-- [ ] Rotation: treat that case as key-scoped too, instead of raising straight away.
+- [x] Rotation: treat that case as key-scoped too, instead of raising straight away. (Non-stream `llm_call_async` now attempts rotation with the derived provider status + error text before raising; DeepSeek-style `insufficient_balance` maps to 402 in `_provider_stream_error_status` and joins `_QUOTA_MARKERS`, so stream rotation engages for balance errors too. Plain validation errors still raise immediately, unrotated.)
 
 **B9 — Pool for Chatbox AI endpoints** · S
 - [ ] `ChatboxAILicense` keeps **one active row per owner**, so a pooled second license loses its `Instance-Id` (`instance_id_for_key` filters `is_active`). Either allow several active licenses (one per endpoint key) or hide the pool card for Chatbox endpoints until that lands. Today the card lets you add a key that will rotate *without* its seat header.
@@ -167,7 +167,7 @@ What was actually re-verified rather than assumed:
 | Anthropic (Claude) deltas can be continued mid-answer | read the `content_block_delta` branch: it emits `data: {"delta": text}`, the same shape `_stream_delta_text` parses | OK — continuation works for Claude models, not only OpenAI ones |
 | Agent mode inherits key rotation | `agent_loop` uses `stream_llm_with_fallback` → `_stream_candidate_with_context_recovery` → `stream_llm` | OK — rotation applies to agent turns too |
 | Non-streaming callers rotate | **was untested**; added two tests with a fake transport (429 then 200 → second key used; no second key → 429 still raised) | Fixed (`test_key_pool.py`) |
-| A key that returns `200 + {"error": ...}` is not recorded as healthy | **was wrong**: `_note_key_success` ran before the error check. Moved after it, added `_note_key_failure` | Fixed; rotation for that case still open (B8) |
+| A key that returns `200 + {"error": ...}` is not recorded as healthy | **was wrong**: `_note_key_success` ran before the error check. Moved after it, added `_note_key_failure` | Fixed; rotation landed with B8 |
 | No raw key is logged by the pool | grepped every `logger.*` in `key_pool.py` — fingerprints (`[:8]`) and masks only | OK |
 | Every new route is admin-gated | enumerated all `@router.*` in `provider_routes.py` and matched `require_admin(request)` | OK — 6/6 |
 | Pooled keys are encrypted at rest | existing test reads raw SQL and asserts an `enc:` prefix | OK |
@@ -179,7 +179,7 @@ What was actually re-verified rather than assumed:
 | The service-worker cache bump keeps upstream's editor suites green | **was wrong**: the previous sync appended `-providerhub`, but upstream asserts `re.fullmatch(r'odysseus-v\d+-pr40-editor-precache')` → 43 failures. Now `odysseus-v1116-pr40-editor-precache`, and the manifest rule says to increment the number | Fixed (`3029c8ce`) |
 | Full suite vs pristine upstream | ran both trees in full and diffed the failure lists | **only** the 2 known order-dependent `test_provider_and_auto_routes` cases differ (they pass in isolation); everything else also fails on upstream `ef3467e8` in this sandbox |
 | CI shard 3 red while 1/2/4 passed | could not read the Actions log from the sandbox; re-ran the shard with a temporary annotation step and got the test id — an upstream test booted the app lifespan and poisoned the next agent-loop test in the same shard | Fixed (B14) |
-| DeepSeek/other `data: {"error": ...}` 200-shaped streams rotate | only the HTTP-status path is handled | Open — B8 |
+| DeepSeek/other `data: {"error": ...}` 200-shaped streams rotate | inner branches emit derived-status error events; balance errors now classify to 402 so outer rotation engages (B8) | Fixed (B8) |
 
 Not done, and not hidden: Track A (agent team) has not been started; B3/B4/B5, B7–B12,
 C3 (ongoing) and D1–D3 are open. Everything else from this session is committed, pushed and covered by the checks above.

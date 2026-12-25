@@ -2836,8 +2836,13 @@ def _rotate_after_local_cap(headers, url, exc, tried):
     return rotated
 
 
-def _rotate_nonstream_key(headers, url, response, tried):
-    """Next credential's headers after a key-scoped HTTP failure, or None."""
+def _rotate_nonstream_key(headers, url, response, tried, *, status_override=None, body_override=None):
+    """Next credential's headers after a key-scoped HTTP failure, or None.
+
+    ``status_override``/``body_override`` exist for B8: a 200 response whose
+    body carries the real error — the HTTP status is 200, so rotation must
+    judge the derived provider status and error text instead.
+    """
     try:
         from src import key_pool
     except Exception:  # pragma: no cover
@@ -2848,6 +2853,8 @@ def _rotate_nonstream_key(headers, url, response, tried):
         body = response.text or ""
     except Exception:
         body = ""
+    if body_override is not None:
+        body = body_override
     try:
         retry_after = key_pool.parse_retry_after(
             (response.headers or {}).get("retry-after")
@@ -2858,8 +2865,9 @@ def _rotate_nonstream_key(headers, url, response, tried):
     try:
         current = key_pool.current_key(headers)
         rotated = key_pool.rotate_headers(
-            headers, url, status=response.status_code, body=body,
-            retry_after=retry_after, tried=tried,
+            headers, url,
+            status=response.status_code if status_override is None else status_override,
+            body=body, retry_after=retry_after, tried=tried,
         )
     except Exception:  # pragma: no cover
         logger.debug("non-stream key rotation failed", exc_info=True)
@@ -3127,11 +3135,25 @@ async def llm_call_async(
                 status = _provider_stream_error_status(provider_error, default=400)
                 if isinstance(provider_error, dict):
                     detail = provider_error.get("message") or provider_error.get("type") or str(provider_error)
+                    rotation_body = " ".join(
+                        str(provider_error.get(k) or "") for k in ("message", "type", "code")
+                    )
                 else:
                     detail = str(provider_error)
+                    rotation_body = detail
                 # Some providers answer 200 with an error body. That is still a
-                # failed key, not a success: account for it before raising.
+                # failed key, not a success: account for it, then rotate to the
+                # next pooled credential when the failure looks key-scoped
+                # (B8) — exactly like the HTTP-status path above — instead of
+                # raising straight away.
                 _note_key_failure(h, target_url, status, detail)
+                rotated = _rotate_nonstream_key(
+                    h, target_url, r, tried_keys,
+                    status_override=status, body_override=rotation_body,
+                )
+                if rotated is not None and attempt < max_retries:
+                    h = rotated
+                    continue
                 raise HTTPException(status, detail or "Upstream request failed")
             _note_key_success(h, target_url)
             try:
@@ -4883,7 +4905,12 @@ def _provider_stream_error_status(error, *, default: int = 400) -> int:
     else:
         marker = str(error or "").lower()
 
-    if "insufficient_quota" in marker or "billing" in marker:
+    if (
+        "insufficient_quota" in marker
+        or "insufficient_balance" in marker
+        or "insufficient balance" in marker
+        or "billing" in marker
+    ):
         return 402
     if any(token in marker for token in ("authentication", "unauthorized", "invalid api key", "invalid_api_key")):
         return 401

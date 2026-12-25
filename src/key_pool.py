@@ -61,6 +61,8 @@ _ENV_DISABLE = "ODYSSEUS_KEY_POOL_DISABLED"
 _QUOTA_MARKERS = (
     "insufficient_quota",
     "insufficient quota",
+    "insufficient_balance",
+    "insufficient balance",
     "quota exceeded",
     "exceeded your current quota",
     "out of credits",
