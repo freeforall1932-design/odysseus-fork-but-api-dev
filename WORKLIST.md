@@ -92,8 +92,8 @@ The litellm pin question is resolved in `docs/LITELLM_PIN_RESEARCH.md` (shipped 
 **B5 — Continuation visibility** · S (optional)
 - [ ] Emit a lightweight `data: {"type": "resumed"}` event and show a subtle "continued on another key" marker in the message meta, so the user can see rotation happened without it interrupting the text.
 
-**B6 — Which key served the turn** · S (optional)
-- [ ] Include the masked key id in the existing usage event so the pool card and the message meta agree.
+**B6 — Which key served the turn** · S (optional) — done
+- [x] Include the masked key id in the existing usage event so the pool card and the message meta agree. (`_annotate_usage_key` adds `key_masked` via `key_pool.mask_key` to all four stream usage yields when the request carried a credential; absent otherwise. Display in message meta is a frontend follow-up.)
 
 **B7 — Rotate in the sync `llm_call`** · S
 - [ ] The sync path (`llm_call`, `llm_call_with_fallback`) has no pool hook: a scheduled job that uses it still dies on a 429. Either route it through `llm_call_async` or wrap it in the same retry loop.

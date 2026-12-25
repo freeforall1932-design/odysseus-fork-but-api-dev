@@ -604,6 +604,24 @@ def _annotate_usage_model(usage: dict, requested_model: str, actual_model: str) 
     return usage
 
 
+def _annotate_usage_key(usage: dict, headers) -> dict:
+    """Attach the serving credential (masked) to a usage payload (B6).
+
+    Masking matches the provider pool card exactly (``key_pool.mask_key``),
+    so the message meta and the card always show the identical identifier
+    for the key that served the turn. No credential → no field.
+    """
+    try:
+        from src import key_pool
+
+        current = key_pool.current_key(headers)
+        if current:
+            usage["key_masked"] = key_pool.mask_key(current)
+    except Exception:  # pragma: no cover - annotation must never break streaming
+        logger.debug("usage key annotation failed", exc_info=True)
+    return usage
+
+
 def note_model_activity(url: str, model: str):
     """Record that a real upstream request used this endpoint/model."""
     if not url or not model:
@@ -3603,6 +3621,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                                     model,
                                     _responses_actual_model,
                                 )
+                                _annotate_usage_key(normalized_usage, headers)
                                 yield f'data: {json.dumps({"type": "usage", "data": normalized_usage})}\n\n'
                         yield "data: [DONE]\n\n"
                         return
@@ -3709,6 +3728,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                                     model,
                                     _ollama_actual_model,
                                 )
+                                _annotate_usage_key(normalized_usage, headers)
                                 yield f'data: {json.dumps({"type": "usage", "data": normalized_usage})}\n\n'
                         yield "data: [DONE]\n\n"
                         return
@@ -3856,6 +3876,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                                     model,
                                     _anth_actual_model,
                                 )
+                                _annotate_usage_key(normalized_usage, headers)
                                 yield f'data: {json.dumps({"type": "usage", "data": normalized_usage})}\n\n'
                             yield "data: [DONE]\n\n"
                             return
@@ -4126,6 +4147,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                                         _usage_data["model"] = _actual_model
                                         if not _same_model_identity(_actual_model, model):
                                             _usage_data["requested_model"] = model
+                                    _annotate_usage_key(_usage_data, headers)
                                     yield f'data: {json.dumps({"type": "usage", "data": _usage_data})}\n\n'
                                 elif "choices" in j:
                                     _c0 = (j["choices"] or [None])[0]
