@@ -41,6 +41,8 @@ ALLOWED_CALLERS = frozenset({
     "routes/model_routes.py",   # _probe_endpoint + _ping_endpoint
     "routes/provider_routes.py",  # preset model discovery contacts provider APIs
     "src/url_safety.py",        # configured image model APIs only, never image downloads
+    "src/hermes_router.py",     # downstream Hermes router provider calls
+    "hermes-lite-harness/router_client.py",  # standalone twin of the Hermes router
 })
 
 
@@ -55,6 +57,10 @@ def _grep_files(pattern: str) -> set[str]:
         if rel.startswith("tests/"):
             continue
         if rel == "src/tls_overrides.py":  # definition site, not a caller
+            continue
+        if rel in ("hermes-lite-harness/tls_compat.py", "scripts/sync_hermes_standalone.py"):
+            # Standalone-twin TLS shim definition + the script emitting it:
+            # definition sites, not callers (mirrors src/tls_overrides.py).
             continue
         if rel.startswith(".claude/") or "/.claude/" in rel:
             continue

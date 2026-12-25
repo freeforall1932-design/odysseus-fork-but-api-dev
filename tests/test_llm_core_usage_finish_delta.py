@@ -76,7 +76,12 @@ def _usage_events(blob):
             except ValueError:
                 continue
             if j.get("type") == "usage":
-                events.append(j["data"])
+                data = j["data"]
+                # B6 stamps the serving key's masked id onto usage events;
+                # these tests pin token capture, not key identity (see
+                # tests/test_llm_core_usage_key.py).
+                data.pop("key_masked", None)
+                events.append(data)
     return events
 
 

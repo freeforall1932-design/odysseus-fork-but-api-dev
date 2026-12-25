@@ -10,6 +10,10 @@ from typing import Dict, List, Tuple
 
 # Order matters: most specific first.
 _PATTERNS: List[Tuple[re.Pattern, str]] = [
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S), "[PRIVATE_KEY]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"), "[TOKEN]"),
+    (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]{8,}"), "[TOKEN]"),
+    (re.compile(r"\b[a-z][a-z0-9+.\-]*://[^\s/:@]+:[^\s/@]+@"), "[CREDENTIAL_URL]"),
     (re.compile(r"\b(?:nvapi|sk-or-v1|sk-ant|sk-proj|sk|gsk|AIza|xai|hf|csk)[-_][A-Za-z0-9\-_]{8,}\b"), "[API_KEY]"),
     (re.compile(r"\bsk-[A-Za-z0-9\-_]{16,}\b"), "[API_KEY]"),
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"), "[GITHUB_TOKEN]"),
@@ -23,7 +27,10 @@ _PATTERNS: List[Tuple[re.Pattern, str]] = [
 ]
 
 # Phone pattern is noisy; keep it opt-in via env (default off).
-_PHONE_RE = _PATTERNS[7]
+# By replacement label, not index: pattern order changes must not silently
+# repoint the phone gate (an off-by-N here once made AWS keys the "phone"
+# pattern and enabled loose phone matching by default).
+_PHONE_RE = next(rx for rx, repl in _PATTERNS if repl == "[PHONE]")
 
 
 def scrub_enabled() -> bool:
@@ -47,35 +54,43 @@ def scrub_text(text: str, *, include_phone: bool = False) -> Tuple[str, Dict[str
     return out, counts
 
 
+def _scrub_value(value, counts: Dict[str, int], *, include_phone: bool):
+    """Recursively scrub every string leaf of a message value.
+
+    The previous implementation only handled top-level string values and
+    list parts carrying a ``text`` field, so secrets nested in tool-call
+    arguments (``tool_calls[].function.arguments``), ``image_url`` URLs, or
+    any deeper dict/list structure passed through untouched — a bypass of
+    the scrubber's whole purpose. Dict keys are scrubbed too (they are
+    strings in the payload), structure and non-string leaves are preserved.
+    """
+    if isinstance(value, str):
+        scrubbed, found = scrub_text(value, include_phone=include_phone)
+        for k, v in found.items():
+            counts[k] = counts.get(k, 0) + v
+        return scrubbed
+    if isinstance(value, dict):
+        return {
+            _scrub_value(k, counts, include_phone=include_phone) if isinstance(k, str) else k:
+                _scrub_value(v, counts, include_phone=include_phone)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_scrub_value(item, counts, include_phone=include_phone) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_scrub_value(item, counts, include_phone=include_phone) for item in value)
+    return value
+
+
 def scrub_messages(messages: List[Dict], *, include_phone: bool = False) -> Tuple[List[Dict], Dict[str, int]]:
-    """Scrub every string value in OpenAI-style messages."""
+    """Scrub every string value in OpenAI-style messages, at any depth."""
     total: Dict[str, int] = {}
     cleaned: List[Dict] = []
     for msg in messages or []:
         if not isinstance(msg, dict):
             cleaned.append(msg)
             continue
-        new_msg = dict(msg)
-        for key, value in list(new_msg.items()):
-            if isinstance(value, str):
-                scrubbed, counts = scrub_text(value, include_phone=include_phone)
-                new_msg[key] = scrubbed
-                for k, v in counts.items():
-                    total[k] = total.get(k, 0) + v
-            elif isinstance(value, list):
-                new_parts = []
-                for part in value:
-                    if isinstance(part, dict) and isinstance(part.get("text"), str):
-                        scrubbed, counts = scrub_text(part["text"], include_phone=include_phone)
-                        new_part = dict(part)
-                        new_part["text"] = scrubbed
-                        new_parts.append(new_part)
-                        for k, v in counts.items():
-                            total[k] = total.get(k, 0) + v
-                    else:
-                        new_parts.append(part)
-                new_msg[key] = new_parts
-        cleaned.append(new_msg)
+        cleaned.append(_scrub_value(msg, total, include_phone=include_phone))
     return cleaned, total
 
 

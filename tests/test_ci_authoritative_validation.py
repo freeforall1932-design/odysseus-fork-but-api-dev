@@ -115,7 +115,12 @@ def test_dependency_review_audits_requirement_sets_independently_and_combined():
         / "dependency-review.yml"
     ).read_text()
 
-    assert "pip-audit -r requirements.txt --strict" in workflow
-    assert "pip-audit -r requirements-dev.txt --strict" in workflow
-    assert "pip-audit -r requirements-optional.txt --strict" in workflow
-    assert "pip-audit -r requirements-dev.txt -r requirements-optional.txt --strict" in workflow
+    # Downstream divergence from upstream: the fork audits every requirement
+    # set independently plus dev+optional combined, but in aggregate
+    # advisory form (``|| audit_status=1``) rather than upstream's
+    # per-command ``--strict`` — ``--strict`` also fails on unpinned ranges,
+    # which this repository intentionally uses.
+    assert "pip-audit -r requirements.txt || audit_status=1" in workflow
+    assert "pip-audit -r requirements-dev.txt || audit_status=1" in workflow
+    assert "pip-audit -r requirements-optional.txt || audit_status=1" in workflow
+    assert "pip-audit -r requirements-dev.txt -r requirements-optional.txt || audit_status=1" in workflow

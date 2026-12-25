@@ -353,6 +353,18 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
         "Password for the admin account created on first run. Setup refuses a value "
         "shorter than its minimum length rather than silently falling back.",
     ),
+    "ODYSSEUS_SETUP_TOKEN": (
+        "Deployment and first run", USER,
+        "Shared secret that also permits initial admin setup from a non-loopback "
+        "client when supplied in the `x-setup-token` header. Only honoured before "
+        "any account exists; leave unset in production.",
+    ),
+    "ODYSSEUS_ALLOW_REMOTE_SETUP": (
+        "Deployment and first run", USER,
+        "Set to 1/true/yes to permit initial admin setup from non-loopback clients "
+        "without a setup token. Never enable on an instance reachable from "
+        "untrusted networks.",
+    ),
     "ODYSSEUS_SKIP_ADMIN_PROMPT": (
         "Deployment and first run", USER,
         "Any non-empty value suppresses the interactive admin-credential prompt even "
