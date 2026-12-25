@@ -331,3 +331,33 @@ sized for one sitting.
   (c) borrow eco/max/test per-agent tiers + fresh-context-per-objective + tmux prompt detection
   stays a design-reference idea for later. Never on the host holding API keys; never rebuilt in-app.
 n-reference idea for later. Never on the host holding API keys; never rebuilt in-app.
+
+---
+
+## Track F — Standalone LiteLLM gateway (Oracle A1) — *documented, not built*
+
+Context: `docs/ORACLE_A1_LITELLM_GATEWAY.md` (new, 2026-12-25). The owner captured an audited
+LiteLLM-proxy configuration for an Oracle Cloud Always Free instance, serving a customer-service
+backend and a 400-entity NPC/world simulation from two budgeted virtual keys. **Nothing here is
+deployed and nothing has been run.** The full deployment design, captured config and ops
+checklist live in `freeforall1932-design/dionysus` (`workbench/projects/litellm-gateway/`,
+PR #21); this track keeps only the items that touch this repo.
+
+This is a **second** LiteLLM, separate from the one this repo embeds (`src/hermes_router.py`).
+The embedded router serves this app's own chat/agent/council traffic and is unchanged by any of
+this. See `docs/ORACLE_A1_LITELLM_GATEWAY.md` §1 for the isolation boundary.
+
+**F1 — Resolve the image pin before anything else** · S · `docs/LITELLM_PIN_RESEARCH.md`, `tests/test_litellm_pin_advisories.py`
+- [ ] The captured compose pins `ghcr.io/berriai/litellm-database:v1.108.35`. That is **above** the enforced floor (`1.100.4`) but **below** the tested/target version (`1.113.4`), and it was never audited in this repo. Decision needed: bump to `v1.113.4` (tested here) or extend the advisory audit to cover `v1.108.35` and pin it in `tests/test_litellm_pin_advisories.py`.
+- [ ] Re-check the advisory counts and the Oct 21, 2026 incident scope on the deploy date — these are vendor-side facts that go stale.
+- [ ] Verify the image signature on the exact digest with `cosign` before pulling. Never `:latest` / `:main-latest` / `:main-stable`.
+
+**F2–F4 — Deploy, queue, wire consumers** · tracked in dionysus
+- [ ] Provisioning the Oracle instance, bringing up Postgres + split Redis + the proxy, putting
+  an async worker queue in front of the NPC simulation (a rate limiter is not a job queue), and
+  wiring the consumers (customer-service backend, Chatbox, Kazusa) are tracked in
+  `freeforall1932-design/dionysus` (`workbench/projects/litellm-gateway/`) — not here. Nothing
+  in this repo changes when the gateway deploys. Decepticon stays out of scope per E7.
+
+**F5 — Keep the gateway out of this repo's generated config** · S · `src/hermes_models.py`, `config/hermes_models.yaml`
+- [ ] Guard: `config/hermes_models.yaml` is generated from `.env` by `src/hermes_models.py`; the gateway's `litellm_config.yaml` is a hand-maintained artifact on a separate host. No merge of the two, ever.
