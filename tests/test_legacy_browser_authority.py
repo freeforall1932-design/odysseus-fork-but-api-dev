@@ -1,6 +1,4 @@
 """Legacy browser compatibility cannot bypass runtime resource and approval gates."""
-from unittest.mock import AsyncMock
-
 import pytest
 
 from src.agent_runtime.authority import OperationGrant, RequestAuthority
@@ -17,13 +15,16 @@ def test_empty_legacy_browser_flag_does_not_enable_compatibility(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('untrusted', [False, True])
 async def test_legacy_browser_never_bypasses_untrusted_context_gate(monkeypatch, untrusted):
+    # The legacy prewave3 transport was deleted as unreachable dead code;
+    # with the flag set, execution must fail closed as UNSUPPORTED without
+    # running any browser command, trusted or untrusted context alike.
     monkeypatch.setenv('ODYSSEUS_PRIVATE_BROWSER_LEGACY', '1')
-    legacy = AsyncMock(return_value=('executed', {'exit_code': 0}))
-    monkeypatch.setattr(tool_execution, '_legacy_private_browser', legacy)
+    assert not hasattr(tool_execution, '_legacy_private_browser')
     authority = RequestAuthority('request', 'alice', 'thread', '', (OperationGrant('private_browser'),))
-    _, result = await tool_execution.execute_tool_block(
+    label, result = await tool_execution.execute_tool_block(
         ToolBlock('private_browser', '{"action":"click","selector":"#submit"}'),
         owner='alice', session_id='thread', request_authority=authority,
         security_context=ToolRunSecurityContext(external_untrusted_context_seen=untrusted))
+    assert label.endswith(': UNSUPPORTED')
     assert result.get('exit_code') != 0
-    legacy.assert_not_awaited()
+    assert 'Legacy browser transport' in result.get('error', '')
