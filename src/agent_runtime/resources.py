@@ -15,6 +15,11 @@ import sys
 from src.agent_runtime.path_policy import _is_sensitive_path
 from src.path_confinement import canonical_root, confine
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.process_lifecycle import ProcessIdentity
+
 
 def _text(value, label, *, optional=False):
     if (not isinstance(value, str) or (not value and not optional)

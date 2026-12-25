@@ -330,7 +330,6 @@ sized for one sitting.
   under `decepticon-addon/`). Nothing built yet; continues in parallel with Track A–E.
   (c) borrow eco/max/test per-agent tiers + fresh-context-per-objective + tmux prompt detection
   stays a design-reference idea for later. Never on the host holding API keys; never rebuilt in-app.
-n-reference idea for later. Never on the host holding API keys; never rebuilt in-app.
 
 ---
 
