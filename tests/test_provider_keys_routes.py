@@ -119,3 +119,32 @@ def test_patch_without_fields_is_rejected_and_unknown_key_404s(client):
     assert client.patch("/api/providers/keys/nope", json={"priority": 1}).status_code == 404
     # Toggle-only payloads from older clients still work.
     assert client.patch(f"/api/providers/keys/{added['id']}", json={"is_enabled": False}).status_code == 200
+
+
+def test_chatbox_endpoint_cannot_pool_keys(client):
+    # B9: a pooled Chatbox license would rotate without its Instance-Id seat
+    # header (pool rows have no activated instance binding), so adds are
+    # refused until pool-add can bind an instance per key.
+    chatbox_id = "ep-chatbox-route"
+    try:
+        with get_db_session() as db:
+            db.add(ModelEndpoint(
+                id=chatbox_id,
+                name="Chatbox AI",
+                base_url="https://api.chatboxai.app/gateway/openai/v1",
+                api_key=KEY,
+                is_enabled=True,
+            ))
+        response = client.post("/api/providers/keys", json={
+            "endpoint_id": chatbox_id, "api_key": SECOND,
+        })
+        assert response.status_code == 400
+        assert "Instance-Id" in response.json()["detail"]
+        # Nothing was pooled; the pool view itself still works.
+        listed = client.get(f"/api/providers/keys?endpoint_id={chatbox_id}")
+        assert listed.status_code == 200
+        assert listed.json()["key_count"] == 1
+    finally:
+        with get_db_session() as db:
+            db.query(ProviderKey).filter(ProviderKey.endpoint_id == chatbox_id).delete()
+            db.query(ModelEndpoint).filter(ModelEndpoint.id == chatbox_id).delete()

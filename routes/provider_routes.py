@@ -68,6 +68,18 @@ def _endpoint_exists(endpoint_id: str) -> bool:
         return False
 
 
+def _endpoint_base_url(endpoint_id: str) -> Optional[str]:
+    from core.database import ModelEndpoint, get_db_session
+
+    try:
+        with get_db_session() as db:
+            row = db.query(ModelEndpoint).filter(ModelEndpoint.id == endpoint_id).first()
+            return row.base_url if row is not None else None
+    except Exception:  # pragma: no cover - storage failure fails open to the 404 above
+        logger.warning("Could not load model endpoint %s", endpoint_id, exc_info=True)
+        return None
+
+
 def _chatbox_client(timeout: float = 20.0) -> httpx.AsyncClient:
     from src.tls_overrides import llm_verify
 
@@ -316,6 +328,16 @@ def setup_provider_routes() -> APIRouter:
 
         if not _endpoint_exists(body.endpoint_id):
             raise HTTPException(404, "Unknown model endpoint.")
+        # B9: a pooled Chatbox AI license would rotate WITHOUT its Instance-Id
+        # seat header (pool rows carry no activated instance binding), so the
+        # gateway would reject or mis-bill it. Refuse until pool-add can bind
+        # an instance per key. Existing pools are untouched.
+        if chatbox_ai.is_chatbox_url(_endpoint_base_url(body.endpoint_id) or ""):
+            raise HTTPException(
+                400,
+                "Chatbox AI endpoints cannot pool keys yet: each pooled license "
+                "needs its own activated Instance-Id.",
+            )
         try:
             added = key_pool.add_key(
                 body.endpoint_id,

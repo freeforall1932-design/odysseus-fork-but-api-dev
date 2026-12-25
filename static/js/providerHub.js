@@ -269,6 +269,24 @@ export function licenseQuotaText(summary) {
   return parts.join(' · ');
 }
 
+// Chatbox AI gateway hosts (mirrors src.chatbox_ai.KNOWN_API_ORIGINS; the
+// backend re-checks authoritatively, including any env-configured origin).
+// Pooled Chatbox licenses would rotate without their Instance-Id seat
+// header, so the key-pool card hides those endpoints (B9).
+const CHATBOX_HOSTS = new Set([
+  'api.chatboxai.app', 'chatboxai.app', 'api.ai-chatbox.com', 'api.chatboxapp.xyz',
+]);
+
+export function isChatboxEndpointUrl(baseUrl) {
+  try {
+    const u = new URL(baseUrl || '');
+    return (u.protocol === 'http:' || u.protocol === 'https:')
+      && CHATBOX_HOSTS.has(u.hostname.toLowerCase());
+  } catch (_) {
+    return false;
+  }
+}
+
 // One line per pooled credential: "sk-abc…1234 · backup · cooling 42s (429)".
 // Health text is built only from server numbers, never from error bodies.
 export function poolKeyLabel(key) {
@@ -812,12 +830,18 @@ function connectPane() {
     try {
       const listing = await api('/api/model-endpoints');
       const rows = Array.isArray(listing) ? listing : (listing.endpoints || []);
-      keyEndpoints = rows.filter((e) => e && e.id);
+      // Chatbox AI endpoints are excluded until pooled licenses can carry
+      // their own Instance-Id seat header (B9); the backend rejects adds too.
+      keyEndpoints = rows.filter((e) => e && e.id && !isChatboxEndpointUrl(e.base_url));
       const previous = keysEpSel.value;
       keysEpSel.textContent = '';
       for (const ep of keyEndpoints) keysEpSel.append(h('option', { value: ep.id }, ep.name || ep.id));
       if (previous && keyEndpoints.some((e) => e.id === previous)) keysEpSel.value = previous;
       await loadPoolStatus();
+      if (!keyEndpoints.length && rows.some((e) => e && e.id)) {
+        keysArea.append(h('div', { class: 'hub-note' },
+          'Chatbox AI endpoints cannot pool keys yet — each license needs its own activated Instance-Id.'));
+      }
     } catch (err) { sayKeys(`Could not load endpoints: ${err.message}`, 'err'); }
   }
 

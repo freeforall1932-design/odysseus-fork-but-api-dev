@@ -121,6 +121,38 @@ def test_pool_key_label_summarises_health(tmp_path):
     assert out["failing"] == "sk-f…7777 · 1 failure"
 
 
+@pytest.mark.skipif(not _HAS_NODE, reason="node binary not on PATH")
+def test_is_chatbox_endpoint_url_matches_known_gateway_hosts(tmp_path):
+    module = tmp_path / "providerHub.mjs"
+    module.write_text(_SRC.read_text(encoding="utf-8"), encoding="utf-8")
+    script = textwrap.dedent(
+        f"""
+        import {{ isChatboxEndpointUrl }} from {json.dumps(module.as_uri())};
+        console.log(JSON.stringify({{
+          gateway: isChatboxEndpointUrl('https://api.chatboxai.app/gateway/openai/v1'),
+          apex: isChatboxEndpointUrl('https://chatboxai.app/gateway/anthropic/v1'),
+          mirror: isChatboxEndpointUrl('https://api.ai-chatbox.com/gateway/openai/v1'),
+          upper: isChatboxEndpointUrl('https://API.CHATBOXAI.APP/v1'),
+          lookalike: isChatboxEndpointUrl('https://api.chatboxai.app.evil.test/v1'),
+          other: isChatboxEndpointUrl('https://api.openai.com/v1'),
+          empty: isChatboxEndpointUrl(''),
+          garbage: isChatboxEndpointUrl('not a url'),
+        }}));
+        """
+    )
+    out = _run(script)
+    assert out == {
+        "gateway": True,
+        "apex": True,
+        "mirror": True,
+        "upper": True,
+        "lookalike": False,
+        "other": False,
+        "empty": False,
+        "garbage": False,
+    }
+
+
 def _team_script(tmp_path: Path, body: str) -> str:
     module = tmp_path / "providerHubTeam.mjs"
     module.write_text(_SRC.read_text(encoding="utf-8"), encoding="utf-8")
