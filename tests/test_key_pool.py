@@ -503,3 +503,70 @@ def test_a_removed_primary_key_is_not_served_from_the_cache():
         ep = db.query(ModelEndpoint).filter(ModelEndpoint.id == ENDPOINT_ID).first()
         for _ in range(3):
             assert resolve_endpoint_runtime(ep)[1] == SECOND
+
+
+# --------------------------------------------------------------------------- endpoint lookup (B12)
+
+def test_endpoint_for_key_resolves_primary_key():
+    assert key_pool.endpoint_for_key(PRIMARY) == ENDPOINT_ID
+
+
+def test_endpoint_for_key_resolves_pool_key():
+    key_pool.add_key(ENDPOINT_ID, SECOND)
+    assert key_pool.endpoint_for_key(SECOND) == ENDPOINT_ID
+
+
+def test_endpoint_for_key_unknown_and_empty():
+    assert key_pool.endpoint_for_key("sk-never-registered-9999") is None
+    assert key_pool.endpoint_for_key("") is None
+    assert key_pool.endpoint_for_key(None) is None
+
+
+def test_endpoint_for_key_caches_primary_fingerprints(monkeypatch):
+    real_fingerprint = key_pool.fingerprint
+    calls = []
+
+    def counting(value):
+        calls.append(value)
+        return real_fingerprint(value)
+
+    monkeypatch.setattr(key_pool, "fingerprint", counting)
+    assert key_pool.endpoint_for_key(PRIMARY) == ENDPOINT_ID
+    first_calls = len(calls)
+    calls.clear()
+    assert key_pool.endpoint_for_key(PRIMARY) == ENDPOINT_ID
+    # The endpoint row is served from the ciphertext-keyed fingerprint cache:
+    # only the queried key itself is fingerprinted on the repeat lookup.
+    assert len(calls) == 1
+    assert first_calls > 1
+
+
+def test_endpoint_for_key_sees_primary_key_rotation():
+    rotated = "sk-rotated-7777"
+    assert key_pool.endpoint_for_key(PRIMARY) == ENDPOINT_ID
+    with get_db_session() as db:
+        row = db.query(ModelEndpoint).filter(ModelEndpoint.id == ENDPOINT_ID).first()
+        row.api_key = rotated
+    assert key_pool.endpoint_for_key(rotated) == ENDPOINT_ID
+    assert key_pool.endpoint_for_key(PRIMARY) is None
+
+
+def test_endpoint_for_key_prunes_deleted_endpoint():
+    other_id = "ep-lookup-other"
+    try:
+        with get_db_session() as db:
+            db.add(ModelEndpoint(
+                id=other_id,
+                name="Second endpoint",
+                base_url="https://api.example.test/v2",
+                api_key="sk-other-5555",
+                is_enabled=True,
+            ))
+        assert key_pool.endpoint_for_key("sk-other-5555") == other_id
+        with get_db_session() as db:
+            db.query(ModelEndpoint).filter(ModelEndpoint.id == other_id).delete()
+        assert key_pool.endpoint_for_key("sk-other-5555") is None
+        assert other_id not in key_pool._ENDPOINT_KEY_FP_CACHE
+    finally:
+        with get_db_session() as db:
+            db.query(ModelEndpoint).filter(ModelEndpoint.id == other_id).delete()

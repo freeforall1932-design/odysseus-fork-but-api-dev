@@ -115,8 +115,8 @@ The litellm pin question is resolved in `docs/LITELLM_PIN_RESEARCH.md` (shipped 
 **B13 — Two order-dependent provider tests** · S
 - [ ] `tests/test_provider_and_auto_routes.py::test_local_provider_goes_through_the_docker_loopback_rewrite` and `…custom_loopback_url_uses_docker_host_rewrite_too` fail only in a full-suite run (they pass alone). `tests/test_helpers_import_state.py` swaps `sys.modules["routes.model_routes"]`, and `routes/provider_routes.py` re-imports the helper at call time, so the monkeypatch lands on a module the handler no longer uses. Pre-existing (present in the base-commit baseline, not introduced by the pool); fix by patching through `sys.modules` or by importing the helper once at module scope.
 
-**B12 — Rotation lookup cost** · S (optional)
-- [ ] `endpoint_for_key()` decrypts every `ModelEndpoint` row until it finds a match. Fine on failure paths, wasteful with many endpoints: add a fingerprint index or cache the mapping.
+**B12 — Rotation lookup cost** · S (optional) — done
+- [x] `endpoint_for_key()` decrypts every `ModelEndpoint` row until it finds a match. Fine on failure paths, wasteful with many endpoints: add a fingerprint index or cache the mapping. (Done: ciphertext-keyed fingerprint cache in `key_pool` — raw ciphertext scan, decrypt only new/changed rows, prune deleted endpoints, plain ORM-loop fallback for stubbed sessions; `key_pool.reset()` clears it.)
 
 **B14 — A test that boots the whole app poisoned a later test in the same shard** · S
 - [x] CI's pytest shard 3 was red on every run of this branch while shards 1/2/4 passed, and the failure

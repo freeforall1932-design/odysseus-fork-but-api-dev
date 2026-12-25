@@ -181,10 +181,15 @@ def reset(endpoint_id: Optional[str] = None) -> None:
         if endpoint_id is None:
             _HEALTH.clear()
             _POOL_CACHE.clear()
-            return
-        _POOL_CACHE.pop(endpoint_id, None)
-        for composite in [c for c in _HEALTH if c[0] == endpoint_id]:
-            _HEALTH.pop(composite, None)
+        else:
+            _POOL_CACHE.pop(endpoint_id, None)
+            for composite in [c for c in _HEALTH if c[0] == endpoint_id]:
+                _HEALTH.pop(composite, None)
+    with _ENDPOINT_KEY_FP_CACHE_LOCK:
+        if endpoint_id is None:
+            _ENDPOINT_KEY_FP_CACHE.clear()
+        else:
+            _ENDPOINT_KEY_FP_CACHE.pop(endpoint_id, None)
 
 
 def record_success(endpoint_id: str, api_key: Optional[str], *, now: Optional[float] = None) -> None:
@@ -278,6 +283,12 @@ def _endpoint_primary(endpoint_id: str) -> Optional[str]:
 # keeps rotation cheap (no SQL per tool call) and add/remove invalidates it.
 _POOL_CACHE: Dict[str, Tuple[float, List["PoolKey"]]] = {}
 _POOL_CACHE_TTL = 15.0
+# Primary-key fingerprints by endpoint id, keyed on a digest of the stored
+# ciphertext (see ``_primary_fingerprint_map``): unchanged ciphertext cannot
+# hide a different plaintext, so cached fingerprints stay valid across scans
+# and only new/changed rows pay a decrypt.
+_ENDPOINT_KEY_FP_CACHE: Dict[str, Tuple[str, str]] = {}
+_ENDPOINT_KEY_FP_CACHE_LOCK = threading.Lock()
 
 
 def invalidate(endpoint_id: Optional[str] = None) -> None:
@@ -409,6 +420,50 @@ def remember_key(endpoint_id: str, api_key: Optional[str]) -> None:
 # --------------------------------------------------------------------------- rotation
 
 
+def _primary_fingerprint_map(db) -> Optional[Dict[str, str]]:
+    """Map endpoint id -> primary-key fingerprint, decrypting only changed rows.
+
+    Reads the raw ``api_key`` ciphertext column so unchanged rows never pay a
+    decrypt: a cached fingerprint is reused whenever the ciphertext digest is
+    unchanged (same ciphertext => same plaintext), and entries for deleted
+    endpoints are pruned. Returns ``None`` when the session cannot serve the
+    raw scan (e.g. stubbed test sessions whose ``execute`` does not return a
+    row list), so the caller can fall back to the plain ORM loop.
+    """
+    try:
+        from sqlalchemy import text
+
+        rows = db.execute(
+            text("SELECT id, api_key FROM model_endpoints ORDER BY id")
+        ).fetchall()
+    except Exception:
+        return None
+    if not isinstance(rows, list):
+        return None
+    from src.secret_storage import decrypt
+
+    seen: set[str] = set()
+    fps: Dict[str, str] = {}
+    for endpoint_id, ciphertext in rows:
+        seen.add(endpoint_id)
+        digest = hashlib.sha256((ciphertext or "").encode("utf-8")).hexdigest()
+        with _ENDPOINT_KEY_FP_CACHE_LOCK:
+            cached = _ENDPOINT_KEY_FP_CACHE.get(endpoint_id)
+        if cached is not None and cached[0] == digest:
+            fps[endpoint_id] = cached[1]
+            continue
+        # Same decryption the EncryptedText column applies on ORM reads
+        # (legacy plaintext passes through; failures degrade to "").
+        fp = fingerprint(decrypt(ciphertext) if ciphertext else None)
+        with _ENDPOINT_KEY_FP_CACHE_LOCK:
+            _ENDPOINT_KEY_FP_CACHE[endpoint_id] = (digest, fp)
+        fps[endpoint_id] = fp
+    with _ENDPOINT_KEY_FP_CACHE_LOCK:
+        for stale_id in set(_ENDPOINT_KEY_FP_CACHE) - seen:
+            del _ENDPOINT_KEY_FP_CACHE[stale_id]
+    return fps
+
+
 def endpoint_for_key(api_key: Optional[str]) -> Optional[str]:
     """Find the endpoint a credential belongs to (pool row or primary key)."""
     key = normalize_key(api_key)
@@ -426,7 +481,14 @@ def endpoint_for_key(api_key: Optional[str]) -> Optional[str]:
         if row is not None:
             return row.endpoint_id
         # Primary keys: compare fingerprints so a rotated/`enc:` value can never
-        # match by accident.
+        # match by accident. The fingerprint map reads raw ciphertext and only
+        # decrypts new/changed rows (see ``_primary_fingerprint_map``).
+        fps = _primary_fingerprint_map(db)
+        if fps is not None:
+            for primary_id, primary_fp in fps.items():
+                if primary_fp == key_fp:
+                    return primary_id
+            return None
         for endpoint in db.query(ModelEndpoint).all():
             if fingerprint(getattr(endpoint, "api_key", None)) == key_fp:
                 return endpoint.id
