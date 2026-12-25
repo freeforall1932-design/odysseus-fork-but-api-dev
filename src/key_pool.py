@@ -602,6 +602,19 @@ def set_enabled(key_row_id: str, enabled: bool) -> bool:
         return True
 
 
+def set_priority(key_row_id: str, priority: int) -> bool:
+    """Set a pooled key's priority band (lower = tried first). B11."""
+    from core.database import ProviderKey, get_db_session
+
+    with get_db_session() as db:
+        row = db.query(ProviderKey).filter(ProviderKey.id == key_row_id).first()
+        if row is None:
+            return False
+        row.priority = int(priority)
+        invalidate(row.endpoint_id)
+        return True
+
+
 def describe_pool(endpoint_id: str) -> Dict[str, Any]:
     """Browser-safe view of a pool: masked keys, health, no ciphertext."""
     keys = pool_keys(endpoint_id)

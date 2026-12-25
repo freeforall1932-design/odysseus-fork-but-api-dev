@@ -96,3 +96,26 @@ def test_toggle_disables_a_key_and_reset_clears_cooldowns(client):
 def test_blank_key_is_rejected(client):
     response = client.post("/api/providers/keys", json={"endpoint_id": ENDPOINT_ID, "api_key": "   "})
     assert response.status_code == 400
+
+
+def test_patch_priority_updates_the_pool(client):
+    added = client.post("/api/providers/keys", json={
+        "endpoint_id": ENDPOINT_ID, "api_key": SECOND, "priority": 3,
+    }).json()
+    listed = client.get(f"/api/providers/keys?endpoint_id={ENDPOINT_ID}").json()
+    assert listed["keys"][1]["priority"] == 3
+
+    patched = client.patch(f"/api/providers/keys/{added['id']}", json={"priority": -2})
+    assert patched.status_code == 200
+    listed = client.get(f"/api/providers/keys?endpoint_id={ENDPOINT_ID}").json()
+    assert listed["keys"][1]["priority"] == -2
+
+
+def test_patch_without_fields_is_rejected_and_unknown_key_404s(client):
+    added = client.post("/api/providers/keys", json={
+        "endpoint_id": ENDPOINT_ID, "api_key": SECOND,
+    }).json()
+    assert client.patch(f"/api/providers/keys/{added['id']}", json={}).status_code == 400
+    assert client.patch("/api/providers/keys/nope", json={"priority": 1}).status_code == 404
+    # Toggle-only payloads from older clients still work.
+    assert client.patch(f"/api/providers/keys/{added['id']}", json={"is_enabled": False}).status_code == 200

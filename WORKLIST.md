@@ -109,8 +109,8 @@ The litellm pin question is resolved in `docs/LITELLM_PIN_RESEARCH.md` (shipped 
 **B10 — Pool UI never exercised in a browser** · S
 - [ ] No Playwright in the sandbox: the card's add/remove/reset flow is only unit-tested (`poolKeyLabel`). Run it once against a real server with two keys of the same provider, then note the result here.
 
-**B11 — Priority is stored but not editable** · S
-- [ ] `describe_pool()` exposes `priority` and `POST /api/providers/keys` accepts it, but the card has no control. Add a number input, or drop the field from the response so the API does not promise what the UI cannot set.
+**B11 — Priority is stored but not editable** · S — done
+- [x] `describe_pool()` exposes `priority` and `POST /api/providers/keys` accepts it, but the card has no control. Add a number input, or drop the field from the response so the API does not promise what the UI cannot set. (Done: priority number input on the add form, per-row priority editor backed by `PATCH /api/providers/keys/{id}` `{priority}` via `key_pool.set_priority`; toggle payloads unchanged.)
 
 **B13 — Two order-dependent provider tests** · S
 - [ ] `tests/test_provider_and_auto_routes.py::test_local_provider_goes_through_the_docker_loopback_rewrite` and `…custom_loopback_url_uses_docker_host_rewrite_too` fail only in a full-suite run (they pass alone). `tests/test_helpers_import_state.py` swaps `sys.modules["routes.model_routes"]`, and `routes/provider_routes.py` re-imports the helper at call time, so the monkeypatch lands on a module the handler no longer uses. Pre-existing (present in the base-commit baseline, not introduced by the pool); fix by patching through `sys.modules` or by importing the helper once at module scope.

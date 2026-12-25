@@ -10,6 +10,7 @@ someone typed for a cloud provider.
 """
 import logging
 from dataclasses import asdict
+from typing import Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -45,7 +46,10 @@ class KeyPoolAddBody(BaseModel):
 
 
 class KeyPoolToggleBody(BaseModel):
-    is_enabled: bool
+    # PATCH semantics: send is_enabled and/or priority. Both optional so old
+    # toggle-only clients keep working unchanged (B11).
+    is_enabled: Optional[bool] = None
+    priority: Optional[int] = Field(None, ge=-1000, le=1000)
 
 
 def _endpoint_exists(endpoint_id: str) -> bool:
@@ -338,7 +342,11 @@ def setup_provider_routes() -> APIRouter:
         require_admin(request)
         from src import key_pool
 
-        if not key_pool.set_enabled(key_row_id, body.is_enabled):
+        if body.is_enabled is None and body.priority is None:
+            raise HTTPException(400, "Provide is_enabled and/or priority.")
+        if body.is_enabled is not None and not key_pool.set_enabled(key_row_id, body.is_enabled):
+            raise HTTPException(404, "Unknown pooled key.")
+        if body.priority is not None and not key_pool.set_priority(key_row_id, body.priority):
             raise HTTPException(404, "Unknown pooled key.")
         return {"ok": True}
 

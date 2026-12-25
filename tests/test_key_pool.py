@@ -119,6 +119,18 @@ def test_same_key_can_be_pooled_on_two_endpoints():
             db.query(ModelEndpoint).filter(ModelEndpoint.id == other).delete()
 
 
+def test_set_priority_reorders_the_pool():
+    second = key_pool.add_key(ENDPOINT_ID, SECOND)
+    third = key_pool.add_key(ENDPOINT_ID, THIRD)
+    assert [k.api_key for k in key_pool.pool_keys(ENDPOINT_ID)] == [PRIMARY, SECOND, THIRD]
+
+    assert key_pool.set_priority(third["id"], -5) is True
+    assert [k.api_key for k in key_pool.pool_keys(ENDPOINT_ID)] == [PRIMARY, THIRD, SECOND]
+
+    assert key_pool.set_priority("no-such-row", 1) is False
+    assert second["id"] != third["id"]
+
+
 def test_pooled_keys_are_encrypted_at_rest():
     from sqlalchemy import text
 

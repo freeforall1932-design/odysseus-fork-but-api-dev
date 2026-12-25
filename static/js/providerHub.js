@@ -755,6 +755,7 @@ function connectPane() {
   const keysStatus = h('div', { class: 'hub-status', role: 'status' });
   const keysInput = h('input', { class: 'hub-input', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'Paste the extra API key', 'aria-label': 'Extra API key' });
   const keysLabel = h('input', { class: 'hub-input', type: 'text', placeholder: 'Label (optional)', 'aria-label': 'Key label' });
+  const keysPriority = h('input', { class: 'hub-input', type: 'number', min: '-1000', max: '1000', step: '1', placeholder: '0', title: 'Lower is tried first; equal priorities rotate least-recently-used', 'aria-label': 'Key priority' });
   const keysAddBtn = h('button', { class: 'hub-btn primary', type: 'button' }, 'Add key');
   const keysResetBtn = h('button', { class: 'hub-btn', type: 'button' }, 'Reset cooldowns');
   let keyEndpoints = [];
@@ -773,6 +774,21 @@ function connectPane() {
     for (const key of keys) {
       const row = h('div', { class: 'hub-model' },
         h('span', {}, poolKeyLabel(key)),
+        key.persisted ? h('input', {
+          class: 'hub-input', type: 'number', min: '-1000', max: '1000', step: '1',
+          value: String(key.priority ?? 0),
+          style: 'width: 5.5em',
+          title: 'Priority — lower is tried first',
+          'aria-label': `Priority for ${key.masked || 'key'}`,
+          onchange: async (ev) => {
+            const next = parseInt(ev.target.value, 10);
+            if (!Number.isFinite(next)) { ev.target.value = String(key.priority ?? 0); return; }
+            try {
+              await api(`/api/providers/keys/${encodeURIComponent(key.id)}`, { method: 'PATCH', json: { priority: next } });
+              await loadPoolStatus();
+            } catch (err) { sayKeys(err.message, 'err'); }
+          },
+        }) : null,
         key.persisted ? h('button', {
           class: 'hub-btn', type: 'button',
           onclick: async () => {
@@ -815,9 +831,12 @@ function connectPane() {
     try {
       const d = await api('/api/providers/keys', {
         method: 'POST',
-        json: { endpoint_id: endpointId, api_key: apiKey, label: keysLabel.value.trim() },
+        json: {
+          endpoint_id: endpointId, api_key: apiKey, label: keysLabel.value.trim(),
+          priority: keysPriority.value.trim() === '' ? 0 : (parseInt(keysPriority.value, 10) || 0),
+        },
       });
-      keysInput.value = ''; keysLabel.value = '';
+      keysInput.value = ''; keysLabel.value = ''; keysPriority.value = '';
       renderPoolStatus(d.pool);
       sayKeys('Key added. Requests rotate to it when the first one is rate-limited.', 'ok');
     } catch (err) { sayKeys(err.message, 'err'); }
@@ -839,6 +858,7 @@ function connectPane() {
     keysArea,
     h('div', { class: 'hub-row' }, h('label', {}, 'Additional key'), keysInput),
     h('div', { class: 'hub-row' }, h('label', {}, 'Label'), keysLabel),
+    h('div', { class: 'hub-row' }, h('label', {}, 'Priority'), keysPriority),
     h('div', { class: 'hub-inline' }, keysAddBtn, keysResetBtn),
     keysStatus);
 
