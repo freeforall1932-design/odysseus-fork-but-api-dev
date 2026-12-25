@@ -74,3 +74,41 @@ regexTarget = "secret"
 regexes = [
   '''^cbx-route-test-key-abcdef123456$''',
 ]
+
+# Downstream (this repository only): the NVIDIA-shaped fixture in
+# tests/test_hermes_router.py (PII-scrub tests) was the literal below from
+# commit 4c471335 until it was assembled at runtime. It is a made-up
+# placeholder, never a real credential, but `gitleaks git` scans history.
+# Anchored to that exact string only.
+[[allowlists]]
+description = "Historical downstream NVIDIA-shaped test fixture (not a credential)"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = [
+  '''^nvapi-abcdefgh12345678$''',
+]
+
+# Downstream (this repository only): the B6 masked-key fixture in
+# tests/test_llm_core_usage_key.py was the literal below in ee1870b8; the
+# tree now uses a shortened placeholder, but history still carries the old
+# string and `gitleaks git` scans history. Anchored to that exact string only.
+[[allowlists]]
+description = "Historical downstream B6 serving-key test fixture (not a credential)"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = [
+  '''^sk-b6-serving-key-1234$''',
+]
+
+# Downstream (this repository only): the PII-scrub JWT fixture in
+# tests/test_hermes_router.py was the well-known jwt.io demo token below in
+# commit 4c471335; the tree now assembles it at runtime, but history still
+# carries the contiguous literal and `gitleaks git` scans history. Anchored
+# to that exact string only.
+[[allowlists]]
+description = "Historical downstream JWT test fixture (public jwt.io demo token, not a credential)"
+targetRules = ["jwt"]
+regexTarget = "secret"
+regexes = [
+  '''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.dozjgNryP4J3jVmNHl0w5N_XgL0n3AAAA$''',
+]

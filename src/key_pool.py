@@ -61,6 +61,8 @@ _ENV_DISABLE = "ODYSSEUS_KEY_POOL_DISABLED"
 _QUOTA_MARKERS = (
     "insufficient_quota",
     "insufficient quota",
+    "insufficient_balance",
+    "insufficient balance",
     "quota exceeded",
     "exceeded your current quota",
     "out of credits",
@@ -92,7 +94,9 @@ def mask_key(api_key: Optional[str]) -> str:
     key = normalize_key(api_key)
     if not key:
         return ""
-    if len(key) <= 8:
+    if len(key) <= 12:
+        # Short credentials: revealing first-6 + last-4 would expose most of
+        # a ≤12-char key and make it brute-forceable. One leading char only.
         return key[0] + "…" if len(key) > 1 else "…"
     return f"{key[:6]}…{key[-4:]}"
 
@@ -177,10 +181,19 @@ def reset(endpoint_id: Optional[str] = None) -> None:
         if endpoint_id is None:
             _HEALTH.clear()
             _POOL_CACHE.clear()
-            return
-        _POOL_CACHE.pop(endpoint_id, None)
-        for composite in [c for c in _HEALTH if c[0] == endpoint_id]:
-            _HEALTH.pop(composite, None)
+            _PREFILL_SUPPORT.clear()
+            _PREFILL_BUFFER_TOKENS.clear()
+        else:
+            _POOL_CACHE.pop(endpoint_id, None)
+            _PREFILL_SUPPORT.pop(endpoint_id, None)
+            _PREFILL_BUFFER_TOKENS.pop(endpoint_id, None)
+            for composite in [c for c in _HEALTH if c[0] == endpoint_id]:
+                _HEALTH.pop(composite, None)
+    with _ENDPOINT_KEY_FP_CACHE_LOCK:
+        if endpoint_id is None:
+            _ENDPOINT_KEY_FP_CACHE.clear()
+        else:
+            _ENDPOINT_KEY_FP_CACHE.pop(endpoint_id, None)
 
 
 def record_success(endpoint_id: str, api_key: Optional[str], *, now: Optional[float] = None) -> None:
@@ -240,6 +253,53 @@ def health_snapshot(endpoint_id: str) -> Dict[str, KeyHealth]:
         }
 
 
+# ------------------------------------------------------- assistant-prefill facts (B3/B4)
+#
+# Some providers reject a conversation whose last turn is a prefilled
+# assistant message (the shape mid-answer key rotation resumes with).
+# ``src/llm_core.stream_llm`` learns this per endpoint at runtime — keyed by
+# the request URL it already has — and remembers it here so later requests
+# skip the doomed continuation. The buffer size is the B4 opt-in: when
+# prefill is unsupported, holding the first N token chunks makes a
+# from-scratch restart invisible. Default 0 = off, and buffering never
+# engages for endpoints that accept prefill.
+
+_PREFILL_SUPPORT: Dict[str, bool] = {}
+_PREFILL_BUFFER_TOKENS: Dict[str, int] = {}
+
+
+def supports_assistant_prefill(endpoint_id: str) -> bool:
+    """Whether this endpoint accepted a prefilled assistant turn (default True)."""
+    if not endpoint_id:
+        return True
+    with _LOCK:
+        return _PREFILL_SUPPORT.get(endpoint_id, True)
+
+
+def mark_prefill_unsupported(endpoint_id: str) -> None:
+    """Remember that this endpoint rejected an assistant prefill (B3)."""
+    if not endpoint_id:
+        return
+    with _LOCK:
+        _PREFILL_SUPPORT[endpoint_id] = False
+
+
+def prefill_buffer_tokens(endpoint_id: str) -> int:
+    """Held-back token chunks at stream start for this endpoint (0 = off)."""
+    if not endpoint_id:
+        return 0
+    with _LOCK:
+        return max(0, _PREFILL_BUFFER_TOKENS.get(endpoint_id, 0))
+
+
+def set_prefill_buffer_tokens(endpoint_id: str, tokens: int) -> None:
+    """Opt an endpoint into the B4 adaptive buffer (first N token chunks held)."""
+    if not endpoint_id:
+        return
+    with _LOCK:
+        _PREFILL_BUFFER_TOKENS[endpoint_id] = max(0, int(tokens))
+
+
 # --------------------------------------------------------------------------- credentials
 
 
@@ -274,6 +334,12 @@ def _endpoint_primary(endpoint_id: str) -> Optional[str]:
 # keeps rotation cheap (no SQL per tool call) and add/remove invalidates it.
 _POOL_CACHE: Dict[str, Tuple[float, List["PoolKey"]]] = {}
 _POOL_CACHE_TTL = 15.0
+# Primary-key fingerprints by endpoint id, keyed on a digest of the stored
+# ciphertext (see ``_primary_fingerprint_map``): unchanged ciphertext cannot
+# hide a different plaintext, so cached fingerprints stay valid across scans
+# and only new/changed rows pay a decrypt.
+_ENDPOINT_KEY_FP_CACHE: Dict[str, Tuple[str, str]] = {}
+_ENDPOINT_KEY_FP_CACHE_LOCK = threading.Lock()
 
 
 def invalidate(endpoint_id: Optional[str] = None) -> None:
@@ -405,6 +471,50 @@ def remember_key(endpoint_id: str, api_key: Optional[str]) -> None:
 # --------------------------------------------------------------------------- rotation
 
 
+def _primary_fingerprint_map(db) -> Optional[Dict[str, str]]:
+    """Map endpoint id -> primary-key fingerprint, decrypting only changed rows.
+
+    Reads the raw ``api_key`` ciphertext column so unchanged rows never pay a
+    decrypt: a cached fingerprint is reused whenever the ciphertext digest is
+    unchanged (same ciphertext => same plaintext), and entries for deleted
+    endpoints are pruned. Returns ``None`` when the session cannot serve the
+    raw scan (e.g. stubbed test sessions whose ``execute`` does not return a
+    row list), so the caller can fall back to the plain ORM loop.
+    """
+    try:
+        from sqlalchemy import text
+
+        rows = db.execute(
+            text("SELECT id, api_key FROM model_endpoints ORDER BY id")
+        ).fetchall()
+    except Exception:
+        return None
+    if not isinstance(rows, list):
+        return None
+    from src.secret_storage import decrypt
+
+    seen: set[str] = set()
+    fps: Dict[str, str] = {}
+    for endpoint_id, ciphertext in rows:
+        seen.add(endpoint_id)
+        digest = hashlib.sha256((ciphertext or "").encode("utf-8")).hexdigest()
+        with _ENDPOINT_KEY_FP_CACHE_LOCK:
+            cached = _ENDPOINT_KEY_FP_CACHE.get(endpoint_id)
+        if cached is not None and cached[0] == digest:
+            fps[endpoint_id] = cached[1]
+            continue
+        # Same decryption the EncryptedText column applies on ORM reads
+        # (legacy plaintext passes through; failures degrade to "").
+        fp = fingerprint(decrypt(ciphertext) if ciphertext else None)
+        with _ENDPOINT_KEY_FP_CACHE_LOCK:
+            _ENDPOINT_KEY_FP_CACHE[endpoint_id] = (digest, fp)
+        fps[endpoint_id] = fp
+    with _ENDPOINT_KEY_FP_CACHE_LOCK:
+        for stale_id in set(_ENDPOINT_KEY_FP_CACHE) - seen:
+            del _ENDPOINT_KEY_FP_CACHE[stale_id]
+    return fps
+
+
 def endpoint_for_key(api_key: Optional[str]) -> Optional[str]:
     """Find the endpoint a credential belongs to (pool row or primary key)."""
     key = normalize_key(api_key)
@@ -422,7 +532,14 @@ def endpoint_for_key(api_key: Optional[str]) -> Optional[str]:
         if row is not None:
             return row.endpoint_id
         # Primary keys: compare fingerprints so a rotated/`enc:` value can never
-        # match by accident.
+        # match by accident. The fingerprint map reads raw ciphertext and only
+        # decrypts new/changed rows (see ``_primary_fingerprint_map``).
+        fps = _primary_fingerprint_map(db)
+        if fps is not None:
+            for primary_id, primary_fp in fps.items():
+                if primary_fp == key_fp:
+                    return primary_id
+            return None
         for endpoint in db.query(ModelEndpoint).all():
             if fingerprint(getattr(endpoint, "api_key", None)) == key_fp:
                 return endpoint.id
@@ -550,7 +667,11 @@ def add_key(
             row = existing
         else:
             row = ProviderKey(
-                id=key_id(key),
+                # Scoped by endpoint: the same credential pooled on two
+                # endpoints must not collide on the primary key. Rows created
+                # before this change keep their unscoped ids and still load,
+                # describe, and remove fine (all lookups are by stored id).
+                id=f"{endpoint_id}:{key_id(key)}",
                 endpoint_id=endpoint_id,
                 owner=owner,
                 label=label or mask_key(key),
@@ -592,6 +713,19 @@ def set_enabled(key_row_id: str, enabled: bool) -> bool:
         if not enabled:
             with _LOCK:
                 _HEALTH.pop((row.endpoint_id, row.key_fingerprint), None)
+        invalidate(row.endpoint_id)
+        return True
+
+
+def set_priority(key_row_id: str, priority: int) -> bool:
+    """Set a pooled key's priority band (lower = tried first). B11."""
+    from core.database import ProviderKey, get_db_session
+
+    with get_db_session() as db:
+        row = db.query(ProviderKey).filter(ProviderKey.id == key_row_id).first()
+        if row is None:
+            return False
+        row.priority = int(priority)
         invalidate(row.endpoint_id)
         return True
 

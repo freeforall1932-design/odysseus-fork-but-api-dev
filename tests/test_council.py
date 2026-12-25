@@ -285,3 +285,111 @@ def test_duplicate_members_get_distinct_display_names():
 def test_config_from_dict_rejects_bad_input(override, needle):
     with pytest.raises(ValueError, match=needle):
         cn.config_from_dict(_body(**override))
+
+
+# --------------------------------------------------------------------------- E3: fallbacks + build my council
+async def test_a_failing_member_falls_back_to_its_next_ref():
+    """A capped/failed model no longer costs the council a seat."""
+    fake = FakeLLM(fail={"m1::model"})
+    c = cfg("fanout", n=3)
+    c.members[1].fallbacks = ["spare::backup"]
+    ev = await run(c, fake)
+    m1 = [e for e in ev if e["type"] == "member" and e["ref"] == "m1::model"][0]
+    assert m1["ok"] is True
+    assert m1["answered_ref"] == "spare::backup"
+    assert m1["text"].startswith("ANSWER[spare::backup")
+    assert ev[-1]["answered"] == 3 and ev[-1]["failed"] == 0
+    # The fallback answer reached the chair under the seat's own name.
+    chair_user = fake.for_ref("chair::c")[0][2]
+    assert "ANSWER[spare::backup" in chair_user
+
+
+async def test_a_fallback_is_used_only_when_the_primary_fails():
+    fake = FakeLLM()
+    c = cfg("fanout", n=2)
+    c.members[0].fallbacks = ["spare::unused"]
+    await run(c, fake)
+    assert not fake.for_ref("spare::unused")
+    assert fake.count.get("m0::model") == 1
+
+
+async def test_the_whole_chain_failing_still_reports_the_first_error():
+    fake = FakeLLM(fail={"m1::model", "spare::backup"})
+    c = cfg("fanout", n=2)
+    c.members[1].fallbacks = ["spare::backup"]
+    ev = await run(c, fake)
+    m1 = [e for e in ev if e["type"] == "member" and e["ref"] == "m1::model"][0]
+    assert m1["ok"] is False and m1["answered_ref"] == ""
+    assert ev[-1]["failed"] == 1
+
+
+async def test_the_chair_falls_back_too():
+    fake = FakeLLM(fail={"chair::c"})
+    c = cfg("fanout", n=2)
+    c.chair_fallbacks = ["chair2::backup"]
+    ev = await run(c, fake)
+    chair = [e for e in ev if e["type"] == "chair"][0]
+    assert chair["ref"] == "chair::c" and chair["answered_ref"] == "chair2::backup"
+    assert chair["text"].startswith("ANSWER[chair2::backup")
+
+
+def test_config_from_dict_parses_and_dedupes_fallbacks():
+    c = cn.config_from_dict({
+        "members": [{"ref": "a::m", "fallbacks": ["b::n", "b::n", "a::m", "bad", "::x", "c::"]}],
+        "chair": "a::m", "chair_fallbacks": ["a::m", "b::n"],
+    })
+    assert c.members[0].fallbacks == ["b::n"]
+    assert c.members[0].chain() == ["a::m", "b::n"]
+    assert c.chair_fallbacks == ["b::n"]
+    assert c.chair_chain() == ["a::m", "b::n"]
+
+
+POOL = [
+    {"endpoint_id": "or", "model": "meta/llama:free", "label": "Llama Free", "local": False, "free": True},
+    {"endpoint_id": "or", "model": "qwen/coder:free", "label": "Qwen Coder", "local": False, "free": True},
+    {"endpoint_id": "nv", "model": "moonshotai/kimi-k3.1-pro", "label": "Kimi", "local": False, "free": False},
+    {"endpoint_id": "loc", "model": "qwen3:4b", "label": "Local 4B", "local": True, "free": False},
+]
+
+
+def test_build_my_council_picks_distinct_models_and_a_chair():
+    built = cn.build_council(POOL, members=4, mode="debate", rounds=2)
+    assert len(built["members"]) == 4
+    refs = [m["ref"] for m in built["members"]]
+    assert len(set(refs)) == 4
+    assert built["chair"] == "nv::moonshotai/kimi-k3.1-pro"   # non-free first
+    # Distinct personas on distinct seats.
+    assert [m["persona"] for m in built["members"]] == ["researcher", "logician", "contrarian", "builder"]
+    assert built["estimate"]["calls"] == 9
+    assert built["rpm"]["distinct_models"] == 4
+    assert built["rpm"]["single_endpoint"] is False
+    # Other pool models become a seat fallback.
+    assert "or::meta/llama:free" in built["members"][1]["fallbacks"]
+
+
+def test_build_my_council_never_picks_an_excluded_model():
+    pool = POOL + [{"endpoint_id": "or", "model": "google/gemma-4-9b:free", "local": False, "free": True}]
+    built = cn.build_council(pool, members=5)
+    refs = [m["ref"] for m in built["members"]]
+    assert not any("gemma-4" in r for r in refs)
+    assert built["skipped_excluded"] == 1
+
+
+def test_build_my_council_keep_local_is_hard():
+    built = cn.build_council(POOL, members=3, keep_local=True)
+    assert {m["ref"] for m in built["members"]} == {"loc::qwen3:4b"}   # only the local seat, repeated
+    assert built["chair"] == "loc::qwen3:4b"
+    assert built["rpm"]["single_endpoint"] is True
+
+
+def test_build_my_council_repeats_models_with_different_personas_when_the_pool_is_small():
+    built = cn.build_council(POOL[:1], members=3)
+    assert len(built["members"]) == 3
+    assert [m["persona"] for m in built["members"]] == ["researcher", "logician", "contrarian"]
+
+
+def test_build_my_council_drops_unavailable_entries_and_handles_an_empty_pool():
+    built = cn.build_council([{**POOL[0], "available": False}], members=2)
+    assert built["members"] == [] and built["chair"] == ""
+    assert "no usable model" in built["note"]
+    assert built["rpm"]["calls"] == 5

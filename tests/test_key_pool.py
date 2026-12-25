@@ -68,6 +68,12 @@ def test_masking_never_reveals_the_key():
     assert masked.startswith("sk-sec") and masked.endswith("0002")
     assert key_pool.mask_key("short") == "s…"
     assert key_pool.mask_key("") == ""
+    # Short credentials (≤12 chars) must not leak first6…last4 — that would
+    # expose most of the secret. One leading character only.
+    short_masked = key_pool.mask_key("0123456789")
+    assert short_masked == "0…"
+    assert "123456789" not in short_masked
+    assert key_pool.mask_key("0123456789abc") == "012345…9abc"  # 13 chars: full mask resumes
 
 
 # --------------------------------------------------------------------------- pool membership
@@ -85,6 +91,44 @@ def test_added_keys_follow_the_primary_and_duplicates_collapse():
     key_pool.add_key(ENDPOINT_ID, SECOND, label="second again")  # idempotent
     keys = [k.api_key for k in key_pool.pool_keys(ENDPOINT_ID)]
     assert keys == [PRIMARY, SECOND, THIRD]
+
+
+def test_same_key_can_be_pooled_on_two_endpoints():
+    # The row id is scoped by endpoint: pooling one credential on two
+    # endpoints must not collide on ProviderKey's primary key.
+    other = "ep-pool-test-2"
+    try:
+        with get_db_session() as db:
+            db.add(ModelEndpoint(
+                id=other,
+                name="Second pooled provider",
+                base_url="https://api2.example.test/v1",
+                api_key=PRIMARY,
+                is_enabled=True,
+            ))
+        first = key_pool.add_key(ENDPOINT_ID, SECOND)
+        second = key_pool.add_key(other, SECOND)
+        assert first["id"] != second["id"]
+        assert SECOND in [k.api_key for k in key_pool.pool_keys(other)]
+        # Cleanup by stored id still works for the scoped rows.
+        assert key_pool.remove_key(second["id"])
+        assert SECOND not in [k.api_key for k in key_pool.pool_keys(other)]
+    finally:
+        with get_db_session() as db:
+            db.query(ProviderKey).filter(ProviderKey.endpoint_id == other).delete()
+            db.query(ModelEndpoint).filter(ModelEndpoint.id == other).delete()
+
+
+def test_set_priority_reorders_the_pool():
+    second = key_pool.add_key(ENDPOINT_ID, SECOND)
+    third = key_pool.add_key(ENDPOINT_ID, THIRD)
+    assert [k.api_key for k in key_pool.pool_keys(ENDPOINT_ID)] == [PRIMARY, SECOND, THIRD]
+
+    assert key_pool.set_priority(third["id"], -5) is True
+    assert [k.api_key for k in key_pool.pool_keys(ENDPOINT_ID)] == [PRIMARY, THIRD, SECOND]
+
+    assert key_pool.set_priority("no-such-row", 1) is False
+    assert second["id"] != third["id"]
 
 
 def test_pooled_keys_are_encrypted_at_rest():
@@ -459,3 +503,70 @@ def test_a_removed_primary_key_is_not_served_from_the_cache():
         ep = db.query(ModelEndpoint).filter(ModelEndpoint.id == ENDPOINT_ID).first()
         for _ in range(3):
             assert resolve_endpoint_runtime(ep)[1] == SECOND
+
+
+# --------------------------------------------------------------------------- endpoint lookup (B12)
+
+def test_endpoint_for_key_resolves_primary_key():
+    assert key_pool.endpoint_for_key(PRIMARY) == ENDPOINT_ID
+
+
+def test_endpoint_for_key_resolves_pool_key():
+    key_pool.add_key(ENDPOINT_ID, SECOND)
+    assert key_pool.endpoint_for_key(SECOND) == ENDPOINT_ID
+
+
+def test_endpoint_for_key_unknown_and_empty():
+    assert key_pool.endpoint_for_key("sk-never-registered-9999") is None
+    assert key_pool.endpoint_for_key("") is None
+    assert key_pool.endpoint_for_key(None) is None
+
+
+def test_endpoint_for_key_caches_primary_fingerprints(monkeypatch):
+    real_fingerprint = key_pool.fingerprint
+    calls = []
+
+    def counting(value):
+        calls.append(value)
+        return real_fingerprint(value)
+
+    monkeypatch.setattr(key_pool, "fingerprint", counting)
+    assert key_pool.endpoint_for_key(PRIMARY) == ENDPOINT_ID
+    first_calls = len(calls)
+    calls.clear()
+    assert key_pool.endpoint_for_key(PRIMARY) == ENDPOINT_ID
+    # The endpoint row is served from the ciphertext-keyed fingerprint cache:
+    # only the queried key itself is fingerprinted on the repeat lookup.
+    assert len(calls) == 1
+    assert first_calls > 1
+
+
+def test_endpoint_for_key_sees_primary_key_rotation():
+    rotated = "sk-rotated-7777"
+    assert key_pool.endpoint_for_key(PRIMARY) == ENDPOINT_ID
+    with get_db_session() as db:
+        row = db.query(ModelEndpoint).filter(ModelEndpoint.id == ENDPOINT_ID).first()
+        row.api_key = rotated
+    assert key_pool.endpoint_for_key(rotated) == ENDPOINT_ID
+    assert key_pool.endpoint_for_key(PRIMARY) is None
+
+
+def test_endpoint_for_key_prunes_deleted_endpoint():
+    other_id = "ep-lookup-other"
+    try:
+        with get_db_session() as db:
+            db.add(ModelEndpoint(
+                id=other_id,
+                name="Second endpoint",
+                base_url="https://api.example.test/v2",
+                api_key="sk-other-5555",
+                is_enabled=True,
+            ))
+        assert key_pool.endpoint_for_key("sk-other-5555") == other_id
+        with get_db_session() as db:
+            db.query(ModelEndpoint).filter(ModelEndpoint.id == other_id).delete()
+        assert key_pool.endpoint_for_key("sk-other-5555") is None
+        assert other_id not in key_pool._ENDPOINT_KEY_FP_CACHE
+    finally:
+        with get_db_session() as db:
+            db.query(ModelEndpoint).filter(ModelEndpoint.id == other_id).delete()

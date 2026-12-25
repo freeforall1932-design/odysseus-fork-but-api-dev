@@ -17,7 +17,7 @@ import pytest
 from fastapi import HTTPException
 
 from src.owner_identity import DEFAULT_LOCAL_OWNER
-from tests.helpers.import_state import clear_module
+from tests.helpers.import_state import clear_module, preserve_import_state
 
 _RESERVED_NAMES = ["internal-tool", "api", "demo", "system", DEFAULT_LOCAL_OWNER]
 
@@ -111,20 +111,26 @@ def test_legacy_reserved_username_session_cannot_pass_admin_gate(tmp_path, monke
         encoding="utf-8",
     )
     mgr = _fresh_auth_manager(tmp_path)
-    clear_module("core.middleware")
-    from core.middleware import require_admin
+    # Evict any stubbed core.middleware and import the real require_admin,
+    # restoring the original module afterwards: a fresh module object
+    # re-rolls the process-random INTERNAL_TOOL_TOKEN, desyncing it from
+    # every module that captured require_admin/the token at import time
+    # (which failed test_s1_hwfit_sealed_contract with a 403 in shard 1).
+    with preserve_import_state("core.middleware"):
+        clear_module("core.middleware")
+        from core.middleware import require_admin
 
-    monkeypatch.setenv("AUTH_ENABLED", "true")
-    request = SimpleNamespace(
-        state=SimpleNamespace(current_user=mgr.get_username_for_token("tok")),
-        headers={},
-        app=SimpleNamespace(state=SimpleNamespace(auth_manager=mgr)),
-    )
+        monkeypatch.setenv("AUTH_ENABLED", "true")
+        request = SimpleNamespace(
+            state=SimpleNamespace(current_user=mgr.get_username_for_token("tok")),
+            headers={},
+            app=SimpleNamespace(state=SimpleNamespace(auth_manager=mgr)),
+        )
 
-    assert request.state.current_user is None
-    with pytest.raises(HTTPException) as exc:
-        require_admin(request)
-    assert exc.value.status_code == 403
+        assert request.state.current_user is None
+        with pytest.raises(HTTPException) as exc:
+            require_admin(request)
+        assert exc.value.status_code == 403
 
 
 @pytest.mark.parametrize("name", _RESERVED_NAMES)

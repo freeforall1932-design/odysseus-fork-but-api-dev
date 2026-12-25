@@ -125,3 +125,11 @@ compound.config.json
 *.error.log
 _scratch/
 /odysseus/
+
+# Real-application browser validation reports (scripts/run_real_playwright_validation.py)
+/artifacts/
+
+# The team-kit ZIP duplicates the tracked, byte-identical extracted tree at
+# planning/Odysseus API model team kit/ (issue #1; see
+# ZIP_EVALUATION_AND_SYNC_REPORT.md). Keep the archive out of the source tree.
+/Odysseus API model team kit.zip

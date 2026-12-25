@@ -10,6 +10,7 @@ someone typed for a cloud provider.
 """
 import logging
 from dataclasses import asdict
+from typing import Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -45,7 +46,10 @@ class KeyPoolAddBody(BaseModel):
 
 
 class KeyPoolToggleBody(BaseModel):
-    is_enabled: bool
+    # PATCH semantics: send is_enabled and/or priority. Both optional so old
+    # toggle-only clients keep working unchanged (B11).
+    is_enabled: Optional[bool] = None
+    priority: Optional[int] = Field(None, ge=-1000, le=1000)
 
 
 def _endpoint_exists(endpoint_id: str) -> bool:
@@ -62,6 +66,18 @@ def _endpoint_exists(endpoint_id: str) -> bool:
     except Exception:  # pragma: no cover - storage failure answers 404 upstream
         logger.warning("Could not look up model endpoint %s", endpoint_id, exc_info=True)
         return False
+
+
+def _endpoint_base_url(endpoint_id: str) -> Optional[str]:
+    from core.database import ModelEndpoint, get_db_session
+
+    try:
+        with get_db_session() as db:
+            row = db.query(ModelEndpoint).filter(ModelEndpoint.id == endpoint_id).first()
+            return row.base_url if row is not None else None
+    except Exception:  # pragma: no cover - storage failure fails open to the 404 above
+        logger.warning("Could not load model endpoint %s", endpoint_id, exc_info=True)
+        return None
 
 
 def _chatbox_client(timeout: float = 20.0) -> httpx.AsyncClient:
@@ -121,9 +137,17 @@ def setup_provider_routes() -> APIRouter:
             # Inside Docker, "localhost" is the container; reuse the app's own rewrite so Ollama / LM Studio
             # and custom OpenAI-compatible services on the host are reachable as they are when added manually.
             # Classify the actual entered address; a local preset can be overridden with a remote URL.
+            # Best-effort, and independently: a failure to classify must not
+            # suppress the rewrite (or vice versa). The helpers are imported
+            # at call time so this module never binds a stale/partial
+            # `routes.model_routes` at import time (see WORKLIST B13).
             try:
-                from routes.model_routes import _classify_endpoint, _rewrite_loopback_for_docker
+                from routes.model_routes import _classify_endpoint
                 local = local or _classify_endpoint(base, "auto") == "local"
+            except Exception:  # pragma: no cover - best effort only
+                logger.debug("endpoint classification unavailable", exc_info=True)
+            try:
+                from routes.model_routes import _rewrite_loopback_for_docker
                 base = _rewrite_loopback_for_docker(base)
             except Exception:  # pragma: no cover - best effort only
                 logger.debug("loopback rewrite unavailable", exc_info=True)
@@ -304,6 +328,16 @@ def setup_provider_routes() -> APIRouter:
 
         if not _endpoint_exists(body.endpoint_id):
             raise HTTPException(404, "Unknown model endpoint.")
+        # B9: a pooled Chatbox AI license would rotate WITHOUT its Instance-Id
+        # seat header (pool rows carry no activated instance binding), so the
+        # gateway would reject or mis-bill it. Refuse until pool-add can bind
+        # an instance per key. Existing pools are untouched.
+        if chatbox_ai.is_chatbox_url(_endpoint_base_url(body.endpoint_id) or ""):
+            raise HTTPException(
+                400,
+                "Chatbox AI endpoints cannot pool keys yet: each pooled license "
+                "needs its own activated Instance-Id.",
+            )
         try:
             added = key_pool.add_key(
                 body.endpoint_id,
@@ -330,7 +364,11 @@ def setup_provider_routes() -> APIRouter:
         require_admin(request)
         from src import key_pool
 
-        if not key_pool.set_enabled(key_row_id, body.is_enabled):
+        if body.is_enabled is None and body.priority is None:
+            raise HTTPException(400, "Provide is_enabled and/or priority.")
+        if body.is_enabled is not None and not key_pool.set_enabled(key_row_id, body.is_enabled):
+            raise HTTPException(404, "Unknown pooled key.")
+        if body.priority is not None and not key_pool.set_priority(key_row_id, body.priority):
             raise HTTPException(404, "Unknown pooled key.")
         return {"ok": True}
 

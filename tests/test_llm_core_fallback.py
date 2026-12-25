@@ -12,7 +12,7 @@ import httpx
 import pytest
 from fastapi import HTTPException
 
-from src import llm_core
+from src import key_pool, llm_core
 
 
 class _ProviderResponse:
@@ -534,6 +534,9 @@ def test_response_cache_is_partitioned_by_non_secret_header_identity(monkeypatch
             json={"choices": [{"message": {"content": f"answer from {credential}"}}]},
         )
 
+    from tests.helpers.outbound_fakes import route_safe_requests_to_patched_httpx
+
+    route_safe_requests_to_patched_httpx(monkeypatch)
     monkeypatch.setattr(llm_core.httpx, "post", fake_post)
     messages = [{"role": "user", "content": "same prompt"}]
     try:
@@ -1038,6 +1041,9 @@ def test_native_stream_adapters_report_actual_model_and_usage(
         "output_tokens": 1,
         "model": reported_model,
         "requested_model": "configured-model",
+        # B6: the serving credential's masked id rides along on usage events
+        # (the helper above sends "Bearer test").
+        "key_masked": key_pool.mask_key("test"),
     }]
     assert any('"delta": "ok"' in chunk for chunk in chunks)
     assert "data: [DONE]\n\n" in chunks

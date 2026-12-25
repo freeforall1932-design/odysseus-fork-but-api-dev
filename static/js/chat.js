@@ -1,3 +1,4 @@
+import { effectiveTemperature, temperatureHint } from './sessionTemperature.js';
 // static/js/chat.js
 
 /**
@@ -8,7 +9,7 @@
 import Storage from './storage.js';
 import uiModule from './ui.js?v=20260916largetoolscroll1';
 import sessionModule from './sessions.js';
-import chatRenderer, { renderToolIcon } from './chatRenderer.js?v=20260914metricssummary1';
+import chatRenderer, { renderToolIcon, noteEditCommandHtml } from './chatRenderer.js?v=20260914metricssummary1';
 import chatStream from './chatStream.js?v=20261026devsync1';
 import { addAITTSButton } from './tts-ai.js';
 import markdownModule from './markdown.js';
@@ -353,6 +354,9 @@ import { invalidateSettings } from './appConfig.js';
   let _sendInFlight = false;   // covers the window from click → streaming start
   let _displayOverride = null; // Override visible user bubble text (hides injected prompts)
   let _hideUserBubble = false; // Skip user bubble entirely (e.g. continue after stop)
+  // The user bubble a regenerate keeps on screen. Its resubmitted message is
+  // a new DB row, so the saved id is attached here.
+  let _regenKeptUserBubble = null;
   let _contextHeaderSeq = 0;
   let _contextHeaderData = null;
   let _contextHeaderBound = false;
@@ -566,6 +570,23 @@ import { invalidateSettings } from './appConfig.js';
     );
   });
 
+  // A context card's x (features/notes/ui/contextStrip.js) takes that note
+  // out of this chat's selection.
+  window.addEventListener('odysseus:notes-context-remove', (event) => {
+    const noteId = event.detail?.noteId;
+    if (!noteId) return;
+    const sessionId = sessionModule.getCurrentSessionId?.();
+    const current = sessionId ? (_selectedNoteIdsBySession.get(sessionId) || []) : _pendingSelectedNoteIds;
+    const next = current.filter(id => id !== noteId);
+    if (sessionId) {
+      if (next.length) _selectedNoteIdsBySession.set(sessionId, next);
+      else _selectedNoteIdsBySession.delete(sessionId);
+    } else {
+      _pendingSelectedNoteIds = next;
+    }
+    _renderSelectedNotesIndicator(next);
+  });
+
   document.getElementById('selected-notes-context-btn')?.addEventListener('click', () => {
     const sessionId = sessionModule.getCurrentSessionId?.();
     if (sessionId) {
@@ -626,25 +647,14 @@ import { invalidateSettings } from './appConfig.js';
     return Math.max(50, Math.min(95, Math.round(n)));
   }
 
+  // The selected notes show as cards above the composer, next to the chat's
+  // own note (features/notes/ui/contextStrip.js); the old count chip stays
+  // hidden.
   function _renderSelectedNotesIndicator(noteIds){
+    const ids = Array.isArray(noteIds) ? [...noteIds] : [];
+    window.dispatchEvent(new CustomEvent('odysseus:notes-context-changed', { detail: { noteIds: ids } }));
     const button = document.getElementById('selected-notes-context-btn');
-    const count = document.getElementById('selected-notes-context-count');
-
-    if (!button || !count) return;
-
-    const total = Array.isArray(noteIds) ? noteIds.length : 0;
-    if(!total){
-      button.style.display = 'none';
-      count.textContent = '';
-      return;
-    }
-    count.textContent = `${total} note${total === 1 ? '' : 's'} selected`;
-    button.style.display = '';
-    button.title = `${total} selected Note/Todo${total === 1 ? '' : 's'} — click to clear`;
-    button.setAttribute(
-      'aria-label',
-      `Clear ${total} selected Note/Todo${total === 1 ? '' : 's'} context`
-    );
+    if (button) button.style.display = 'none';
   }
   function _liveSessionModule() {
     return (window.sessionModule && window.sessionModule.getCurrentSessionId)
@@ -885,7 +895,13 @@ import { invalidateSettings } from './appConfig.js';
       input.addEventListener('change', () => _saveChatGenerationSettings({ [key]: key === 'max_tokens_override' && Number(input.value) > 8192 ? null : Number(input.value) }));
       row.appendChild(input); popup.appendChild(row);
     };
-    addGenerationSlider('Temperature', d.temperature_override ?? 1, 0, 2, 0.1, v => Number(v).toFixed(1), 'temperature_override');
+    addGenerationSlider('Temperature', effectiveTemperature(d), 0, 2, 0.1, v => Number(v).toFixed(1), 'temperature_override');
+    if (temperatureHint(d)) {
+      const hintEl = document.createElement('div');
+      hintEl.style.cssText = 'font-size:11px;opacity:0.65;margin-top:2px;';
+      hintEl.textContent = temperatureHint(d);
+      popup.appendChild(hintEl);
+    }
     addGenerationSlider('Max tokens', d.max_tokens_override ?? 8448, 256, 8448, 256, v => Number(v) > 8192 ? 'No limit' : Number(v).toLocaleString(), 'max_tokens_override');
 
 	    const threshold = _clampAutoCompactThreshold(d.auto_compact_threshold || 85);
@@ -1253,7 +1269,8 @@ import { invalidateSettings } from './appConfig.js';
       const hashId = String(window.location.hash || '').replace(/^#/, '').trim();
       if (!hashId) return '';
       if (/^(document|note|image|email|event|task|skill|research)-/.test(hashId) || /^open=notes&note=/.test(hashId)) return '';
-      return hashId;
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(hashId)) return '';
+      return encodeURIComponent(hashId);
     } catch (_) {
       return '';
     }
@@ -1298,6 +1315,7 @@ import { invalidateSettings } from './appConfig.js';
     if (!roleEl) return;
     opts = opts || {};
     const tsSpan = roleEl.querySelector('.role-timestamp');
+    const resumedSpan = roleEl.querySelector('.key-resumed-marker');
     const req = requestedModel || actualModel || '';
     const actual = actualModel || requestedModel || '';
     let label = _modelRouteLabel(
@@ -1325,6 +1343,21 @@ import { invalidateSettings } from './appConfig.js';
       roleEl.removeAttribute('title');
     }
     if (tsSpan) roleEl.appendChild(tsSpan);
+    if (resumedSpan) roleEl.appendChild(resumedSpan);
+  }
+
+  // B5: key rotation mid-turn leaves a subtle trace in the role line so the
+  // user can see the turn continued/retried on another credential. The span
+  // is preserved across label rewrites by _setRoleModelLabel (like the
+  // timestamp); idempotent per message.
+  function _markKeyResumed(holderEl, continued) {
+    if (!holderEl) return;
+    const roleEl = holderEl.querySelector('.role');
+    if (!roleEl || roleEl.querySelector('.key-resumed-marker')) return;
+    const marker = document.createElement('span');
+    marker.className = 'key-resumed-marker';
+    marker.textContent = continued ? ' · continued on another key' : ' · retried on another key';
+    roleEl.appendChild(marker);
   }
 
   function _bestKnownStreamModel(routeSnapshot) {
@@ -1809,18 +1842,19 @@ import { invalidateSettings } from './appConfig.js';
   }
 
   function _persistQueuedRequests() {
-    const all = _readPersistedQueuedRequests();
+    const allMap = new Map(Object.entries(_readPersistedQueuedRequests()));
     const touched = new Set(_queuedAgentRequests.map(item => String(item.sessionId || '')).filter(Boolean));
     const currentSid = _queuedSessionId();
     if (currentSid) touched.add(currentSid);
     for (const sid of touched) {
+      if (sid === '__proto__' || sid === 'constructor' || sid === 'prototype') continue;
       const rows = _queuedAgentRequests
         .filter(item => item.sessionId === sid)
         .map(({ id, message, createdAt }) => ({ id, message, createdAt }));
-      if (rows.length) all[sid] = rows;
-      else delete all[sid];
+      if (rows.length) allMap.set(sid, rows);
+      else allMap.delete(sid);
     }
-    try { localStorage.setItem(QUEUED_AGENT_REQUESTS_KEY, JSON.stringify(all)); } catch (_) {}
+    try { localStorage.setItem(QUEUED_AGENT_REQUESTS_KEY, JSON.stringify(Object.fromEntries(allMap))); } catch (_) {}
   }
 
   function _restoreQueuedRequestsForCurrentSession() {
@@ -2627,6 +2661,7 @@ import { invalidateSettings } from './appConfig.js';
     currentHolder = null;
     
     let abortCtrl = null;
+    let _isAgent = false;  // read by the catch block's timeout message
     let streamingTTS = false;
     try {
       // Re-enable auto-scroll when user sends a message
@@ -2679,6 +2714,9 @@ import { invalidateSettings } from './appConfig.js';
         const _bubbleMode = (_toggleStateForBubble.mode || 'chat') === 'agent' ? 'agent' : 'chat';
         const _bubbleMeta = _pendingAttachInfo ? { attachments: _pendingAttachInfo } : {};
         _bubbleMeta.interaction_mode = _bubbleMode;
+        // The notes this turn carries, as the server records them on the message.
+        const _contextNotes = window.notesModule?.contextNotes?.() || [];
+        if (_contextNotes.length) _bubbleMeta.context_notes = _contextNotes;
         if (docSel) {
           _bubbleMeta.document_id = documentModule?.getCurrentDocId?.() || '';
           _bubbleMeta.document_selections = Array.isArray(docSel) ? docSel : [docSel];
@@ -3024,7 +3062,7 @@ import { invalidateSettings } from './appConfig.js';
       currentAbort = abortCtrl;
 
 	      const _tState = Storage.loadToggleState();
-	      const _isAgent = (_tState.mode || 'chat') === 'agent' || !!_tState.plan_mode || workspaceAgentIntent;
+	      _isAgent = (_tState.mode || 'chat') === 'agent' || !!_tState.plan_mode || workspaceAgentIntent;
 
       // Timeout: 6 min for research and agent mode, 3 min otherwise
       const timeoutMs = el('research-toggle').checked || _isAgent ? RESEARCH_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
@@ -3612,7 +3650,7 @@ import { invalidateSettings } from './appConfig.js';
             commandHtml: q ? `<div class="agent-thread-summary">${uiModule.esc(q)}</div>` : '',
           };
         }
-        return { label: '', commandHtml: '' };
+        return { label: '', commandHtml: noteEditCommandHtml(tool, command, data) };
       }
 
       function _suppressRawToolOutput(tool, ok) {
@@ -4838,6 +4876,10 @@ import { invalidateSettings } from './appConfig.js';
                     }
                   }
                 }
+              } else if (json.type === 'resumed') {
+                // Key rotation served the rest of this turn on another
+                // credential (B5) — a subtle trace in the role line.
+                _markKeyResumed(holder, json.continued);
               } else if (json.type === 'rounds_exhausted') {
                 // The agent hit the per-turn step limit while still working.
                 // Offer a Continue button instead of stalling silently.
@@ -4915,7 +4957,9 @@ import { invalidateSettings } from './appConfig.js';
                           }
                           continue;
                         }
-                        const _card = _aw.querySelector('.attach-card[data-name="' + (_att.name || '').replace(/"/g, '\\"') + '"]');
+                        const _card = window.CSS?.escape
+                          ? _aw.querySelector(`.attach-card[data-name="${CSS.escape(String(_att.name || ''))}"]`)
+                          : null;
                         const _iw = document.createElement('div');
                         _iw.className = 'attach-image-preview';
                         _iw.dataset.fileId = _att.id;
@@ -4940,7 +4984,9 @@ import { invalidateSettings } from './appConfig.js';
                         }
                         if (_card) _card.replaceWith(_iw); else _aw.appendChild(_iw);
                       } else {
-                        const _card = _aw.querySelector('.attach-card[data-name="' + (_att.name || '').replace(/"/g, '\\"') + '"]');
+                        const _card = window.CSS?.escape
+                          ? _aw.querySelector(`.attach-card[data-name="${CSS.escape(String(_att.name || ''))}"]`)
+                          : null;
                         if (_card && _att.id) {
                           _card.dataset.fileId = _att.id;
                           _card.style.cursor = 'pointer';
@@ -5035,6 +5081,15 @@ import { invalidateSettings } from './appConfig.js';
                   const metricsTarget = _metricsTargetForTurn();
                   if (metricsTarget) displayMetrics(metricsTarget, metrics);
                   refreshChatContextHeader('metrics');
+                }
+
+              } else if (json.type === 'user_message_saved') {
+                // The user bubble gets its DB id too, so regenerating or
+                // editing it later cuts the chat by id, not page position.
+                if (!_isBg && json.id) {
+                  if (_userMsgEl) _userMsgEl.dataset.dbId = json.id;
+                  else if (_regenKeptUserBubble) _regenKeptUserBubble.dataset.dbId = json.id;
+                  _regenKeptUserBubble = null;
                 }
 
               } else if (json.type === 'message_saved') {
@@ -5658,7 +5713,7 @@ import { invalidateSettings } from './appConfig.js';
         // resume mechanism as the user-stop "[Message interrupted]" button.
         try {
           const _usedTools = holder.querySelector('.agent-thread-node');
-          const _proseLen = (accumulated || '').replace(/<[^>]*>/g, '').trim().length;
+          const _proseLen = String(accumulated || '').trim().length;
           if (_usedTools && _proseLen < 24 && !holder.querySelector('.agent-continue-btn')) {
             const _stall = document.createElement('div');
             _stall.className = 'stopped-indicator';
@@ -6696,6 +6751,10 @@ import { invalidateSettings } from './appConfig.js';
     let canonicalTerminalSeen = false;
     let currentToolBubble = null;
     let currentToolThread = null;
+    // A question or tool approval the run ended on. Rendered once the replay
+    // settles, with the same card the live stream and a reload show, so a chat
+    // opened while its run was still going can still be answered with a click.
+    let replayAskUser = null;
     // "Rich" responses (tool calls, sources, doc streaming, multi-round) need the
     // full canonical render, which is rebuilt from the saved DB record on reload.
     // Plain text replies can be finalized in place without a reload.
@@ -6871,6 +6930,9 @@ import { invalidateSettings } from './appConfig.js';
             }
           } else if (json.type === 'message_saved') {
             replayMessageId = String(json.id || '');
+          } else if (json.type === 'ask_user') {
+            rich = true;
+            replayAskUser = json.data || null;
           } else if (json.type === 'fallback') {
             // Replay can attach after the selected route has already failed.
             // Reflect the fallback immediately, then reload the canonical
@@ -6896,6 +6958,9 @@ import { invalidateSettings } from './appConfig.js';
               _shortModel(json.answered_by || ''),
               6000,
             );
+          } else if (json.type === 'resumed') {
+            rich = true;
+            _markKeyResumed(holder, json.continued);
           } else if (json.type === 'model_actual') {
             rich = true;
             const modelHolder = applyModelRouteEventState(json, holder, null, meta && meta.model);
@@ -6993,6 +7058,10 @@ import { invalidateSettings } from './appConfig.js';
             metricsData = { ...metricsData, ...saved.metadata };
             roundText = String(saved.content || '');
             if (roundText.trim()) renderDelta(saved.metadata || {}, false);
+            // The saved record is authoritative: it says whether the
+            // question is still open (a reload renders it from here too).
+            const pending = (saved.metadata?.tool_events || []).map(ev => ev?.ask_user).filter(Boolean).at(-1);
+            if (pending) replayAskUser = pending;
           }
         }
       } catch (error) {
@@ -7023,6 +7092,7 @@ import { invalidateSettings } from './appConfig.js';
     replayRendering.settle();
     replayMarker.remove();
     uiModule.restoreHistoryScroll?.(scrollSnapshot);
+    if (replayAskUser && !replayAskUser.resolved) chatRenderer.renderAskUserCard(replayAskUser);
     return true;
   }
 
@@ -7278,6 +7348,22 @@ import { invalidateSettings } from './appConfig.js';
   /**
    * Edit a user message: show an input, truncate to before it, resubmit the edited text.
    */
+  // Recover attached file IDs from rendered user bubbles, including older
+  // image previews that were rendered before data-file-id was stamped.
+  function _userMessageAttachmentIds(msgElement) {
+    if (!msgElement) return [];
+    const els = msgElement.querySelectorAll('[data-file-id]');
+    const ids = Array.from(els).map(el => el.dataset.fileId).filter(Boolean);
+    if (!ids.length) {
+      const images = msgElement.querySelectorAll('.attach-image-preview img, .attach-card img');
+      for (const image of images) {
+        const match = (image.getAttribute('src') || '').match(/\/api\/upload\/([A-Za-z0-9_\-]+)/);
+        if (match && match[1] && !ids.includes(match[1])) ids.push(match[1]);
+      }
+    }
+    return ids;
+  }
+
   export async function editUserMessage(userMsgElement) {
     const box = document.getElementById('chat-history');
     const allMsgs = Array.from(box.querySelectorAll('.msg'));
@@ -7325,23 +7411,49 @@ import { invalidateSettings } from './appConfig.js';
       e.stopPropagation();
       const newText = editor.value.trim();
       if (!newText) return;
+      const editAttachmentIds = _userMessageAttachmentIds(userMsgElement);
 
       const sessionId = sessionModule.getCurrentSessionId();
       if (!sessionId) return;
 
+      // Everything after the original reply to this message would also be
+      // destroyed. Cancelling leaves the editor open with the draft intact.
+      const extraCount = allMsgs.length - msgIndex - 2;
+      const choice = await _confirmTruncateIfDestructive(extraCount, 'edit');
+      if (!choice) return;
+      if (choice === 'fork') {
+        // Branch just before this user turn and send the edit there; this
+        // chat keeps the original message and everything after it.
+        try {
+          await _forkAndSend(msgIndex, userMsgElement.dataset.dbId || '', newText, editAttachmentIds);
+          bodyEl.innerHTML = originalHTML;
+        } catch (err) {
+          console.error('Fork failed:', err);
+          if (uiModule) uiModule.showError('Fork failed: ' + err.message);
+        }
+        return;
+      }
+
       const keepCount = msgIndex;
+      // Cut at the message's database id: msgIndex counts only the messages
+      // loaded in the page, so it is too small when older history has not
+      // been scrolled in yet.
+      const editBeforeId = userMsgElement.dataset.dbId || '';
       try {
-        await fetch(`${API_BASE}/api/session/${sessionId}/truncate`, {
+        const editTruncate = await fetch(`${API_BASE}/api/session/${sessionId}/truncate`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ keep_count: keepCount })
+          body: JSON.stringify(editBeforeId ? { before_msg_id: editBeforeId } : { keep_count: keepCount })
         });
+        if (!editTruncate.ok) throw new Error('Server error ' + editTruncate.status);
 
         // Remove DOM elements from msgIndex onward
         for (let i = allMsgs.length - 1; i >= msgIndex; i--) {
           allMsgs[i].remove();
         }
 
+        // The edited user turn still refers to its original attachments.
+        _pendingRegenAttachments = editAttachmentIds;
         // Submit the edited text
         const messageInput = uiModule.el('message');
         messageInput.value = newText;
@@ -7365,6 +7477,59 @@ import { invalidateSettings } from './appConfig.js';
     });
   }
 
+  // Regenerate, resend and edit permanently delete (server-side truncate)
+  // everything after the point clicked. Ask first unless nothing comes after
+  // it (extraCount 0), offering a fork that leaves this chat untouched.
+  // Resolves to 'proceed', 'fork', or null (cancelled).
+  const _TRUNCATE_ACTIONS = {
+    regenerate: { lead: 'Regenerating here', confirmText: 'Delete and regenerate' },
+    resend: { lead: 'Resending this message', confirmText: 'Delete and resend' },
+    edit: { lead: 'Sending this edit', confirmText: 'Delete and send' },
+  };
+  async function _confirmTruncateIfDestructive(extraCount, action = 'regenerate') {
+    if (extraCount <= 0) return 'proceed';
+    const { lead, confirmText } = _TRUNCATE_ACTIONS[action] || _TRUNCATE_ACTIONS.regenerate;
+    const result = await uiModule.styledConfirm(
+      `${lead} will also permanently delete the ${extraCount} ` +
+      `message${extraCount === 1 ? '' : 's'} after it. This can't be undone. ` +
+      `Fork from here keeps this chat as it is and continues in a new one instead.`,
+      { confirmText, alternateText: 'Fork from here', cancelText: 'Cancel', danger: true }
+    );
+    if (result === 'alternate') return 'fork';
+    return result ? 'proceed' : null;
+  }
+
+  // Copy the first `keepCount` messages of the current chat into a new chat
+  // and switch to it. Returns the new session id; throws on failure so callers
+  // that replay an action in the fork can stop before sending anything.
+  // Fork by message id when the element has one (before it, or through it);
+  // keepCount is only a fallback, since it counts loaded messages only.
+  async function _forkSessionAt(keepCount, beforeMsgId = '', throughMsgId = '') {
+    const sessionId = sessionModule.getCurrentSessionId();
+    if (!sessionId) throw new Error('No active chat');
+    const res = await fetch(`${API_BASE}/api/session/${sessionId}/fork`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keep_count: keepCount,
+        ...(beforeMsgId ? { before_msg_id: beforeMsgId } : throughMsgId ? { through_msg_id: throughMsgId } : {}) }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    await sessionModule.loadSessions();
+    await sessionModule.selectSession(data.id);
+    if (uiModule) uiModule.showToast(`Forked → ${data.name}`);
+    return data.id;
+  }
+
+  // Fork before a user message and send `text` there; this chat is untouched.
+  // `attachments` (if given) are re-sent only once the fork has succeeded.
+  async function _forkAndSend(keepCount, beforeMsgId, text, attachments) {
+    await _forkSessionAt(keepCount, beforeMsgId);
+    if (attachments !== undefined) _pendingRegenAttachments = attachments;
+    uiModule.el('message').value = text;
+    document.querySelector('.send-btn')?.click();
+  }
+
   /**
    * Resend a user message. By default this replaces from the selected user turn
    * so failed attempts do not remain in model context or SFT traces. Callers can
@@ -7386,18 +7551,7 @@ import { invalidateSettings } from './appConfig.js';
     let text = (userMsgElement.dataset.raw || (bodyEl ? bodyEl.textContent : '') || '').trim();
     text = text.replace(/\s*\[\d+ attachment\(s\)\]$/, '');
 
-    // Collect file_ids attached to this user message so the resend re-carries
-    // the photos / docs (and the chat handler picks up the user-edited OCR
-    // text cached server-side under those file ids).
-    const _attachEls = userMsgElement.querySelectorAll('[data-file-id]');
-    let _ids = Array.from(_attachEls).map(el => el.dataset.fileId).filter(Boolean);
-    if (!_ids.length) {
-      const _imgs = userMsgElement.querySelectorAll('.attach-image-preview img, .attach-card img');
-      for (const _im of _imgs) {
-        const _m = (_im.getAttribute('src') || '').match(/\/api\/upload\/([A-Za-z0-9_\-]+)/);
-        if (_m && _m[1] && !_ids.includes(_m[1])) _ids.push(_m[1]);
-      }
-    }
+    const _ids = _userMessageAttachmentIds(userMsgElement);
 
     // Rescue: legacy bubbles may have stored the filename as the message
     // content (artifact of earlier broken resends). Don't re-send that as
@@ -7420,6 +7574,18 @@ import { invalidateSettings } from './appConfig.js';
 
     try {
       if (replaceFromHere) {
+        // Everything strictly after the immediate AI reply to this user
+        // message would also be destroyed — that's the part a click on
+        // Resend / "Regenerate message" doesn't expect to lose.
+        const extraCount = allMsgs.length - msgIndex - 2;
+        const choice = await _confirmTruncateIfDestructive(extraCount, 'resend');
+        if (!choice) return;
+        if (choice === 'fork') {
+          // Branch just before this user turn and send it again there; this
+          // chat keeps every message.
+          await _forkAndSend(msgIndex, userMsgElement.dataset.dbId || '', text, _ids);
+          return;
+        }
         // Resend/regenerate trims history to this point before resubmitting so
         // the replacement request is the only copy the backend sees.
         const keepCount = msgIndex;
@@ -7484,25 +7650,14 @@ import { invalidateSettings } from './appConfig.js';
       return;
     }
 
-    // Collect any file_ids attached to the original user message so the
-    // regenerated send re-uses them. Without this the AI is regenerated on
-    // text alone — photos (and the user-edited OCR text cached server-side
-    // under that file_id) would be silently dropped.
-    const _attachEls = userMsgEl ? userMsgEl.querySelectorAll('[data-file-id]') : [];
-    let _regenIds = Array.from(_attachEls).map(el => el.dataset.fileId).filter(Boolean);
-    // Fallback for bubbles rendered before the data-file-id stamp landed:
-    // sniff the file id straight out of any `.attach-image-preview img`
-    // src URLs (matches /api/upload/<id>). Otherwise an older bubble would
-    // regen with zero attachments and the photo would be lost from the
-    // resulting message even though the file still exists on disk.
-    if (!_regenIds.length && userMsgEl) {
-      const _imgs = userMsgEl.querySelectorAll('.attach-image-preview img, .attach-card img');
-      for (const _im of _imgs) {
-        const _m = (_im.getAttribute('src') || '').match(/\/api\/upload\/([A-Za-z0-9_\-]+)/);
-        if (_m && _m[1] && !_regenIds.includes(_m[1])) _regenIds.push(_m[1]);
-      }
-    }
-    _pendingRegenAttachments = _regenIds;
+    // Everything strictly after the AI reply being regenerated would also
+    // be destroyed — that's the part a click on "Regenerate from here"
+    // doesn't expect to lose.
+    const extraCount = allMsgs.length - aiIndex - 1;
+    const choice = await _confirmTruncateIfDestructive(extraCount, 'regenerate');
+    if (!choice) return;
+
+    const _regenIds = _userMessageAttachmentIds(userMsgEl);
 
     // Rescue: earlier-version regens (before the dataset.raw fix) stored the
     // photo's filename as the user-message content. On a follow-up regen,
@@ -7511,7 +7666,7 @@ import { invalidateSettings } from './appConfig.js';
     // an image file". If userText is just a bare image filename and we have
     // attachments, drop it so the OCR text (or the image bytes for vision
     // models) is what the model actually sees.
-    if (userText && _pendingRegenAttachments.length &&
+    if (userText && _regenIds.length &&
         /^[^\n\r]{1,200}\.(png|jpe?g|gif|webp|svg|bmp|heic|heif)$/i.test(userText.trim())) {
       userText = '';
     }
@@ -7519,13 +7674,27 @@ import { invalidateSettings } from './appConfig.js';
     // A photo-only message has empty user text — regen must still proceed,
     // because the attachments themselves are the message. Bail only if there
     // is no text AND no attachments to send.
-    if (!userText && !_pendingRegenAttachments.length) {
+    if (!userText && !_regenIds.length) {
       if (uiModule) uiModule.showError('Nothing to regenerate — the user message has no text and no attachments');
       return;
     }
 
     const sessionId = sessionModule.getCurrentSessionId();
     if (!sessionId) return;
+
+    if (choice === 'fork') {
+      // Branch just before the user turn and send it again there, so the new
+      // chat gets a fresh reply to the same message; this chat keeps every
+      // message. No variants or hidden bubble: the fork starts without them.
+      try {
+        await _forkAndSend(userIndex, (userMsgEl && userMsgEl.dataset.dbId) || '', userText, _regenIds);
+      } catch (err) {
+        if (_pendingRegenAttachments === _regenIds) _pendingRegenAttachments = null;
+        console.error('Fork failed:', err);
+        if (uiModule) uiModule.showError('Fork failed: ' + err.message);
+      }
+      return;
+    }
 
     // Save current response as a variant
     const oldRaw = aiMsgElement.dataset.raw || aiMsgElement.querySelector('.body')?.textContent || '';
@@ -7538,13 +7707,19 @@ import { invalidateSettings } from './appConfig.js';
     }
 
     const keepCount = userIndex;
+    // Same as resend: cut at the user message's database id, because
+    // userIndex counts only the messages loaded in the page.
+    const regenBeforeId = (userMsgEl && userMsgEl.dataset.dbId) || '';
 
     try {
-      await fetch(`${API_BASE}/api/session/${sessionId}/truncate`, {
+      const regenTruncate = await fetch(`${API_BASE}/api/session/${sessionId}/truncate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ keep_count: keepCount })
+        body: JSON.stringify(regenBeforeId ? { before_msg_id: regenBeforeId } : { keep_count: keepCount })
       });
+      // A refused cut (e.g. a stale id) must not stack a second reply.
+      if (!regenTruncate.ok) throw new Error('Server error ' + regenTruncate.status);
+      _pendingRegenAttachments = _regenIds;
 
       // Keep the original user bubble, but remove every rendered trace after
       // it, including agent-thread tool history between the user and AI bubble.
@@ -7561,12 +7736,14 @@ import { invalidateSettings } from './appConfig.js';
       _pendingVariantLabel = 'regen';
 
       _hideUserBubble = true;
+      _regenKeptUserBubble = userMsgEl;
       const messageInput = uiModule.el('message');
       messageInput.value = userText;
       const submitBtn = document.querySelector('.send-btn');
       if (submitBtn) submitBtn.click();
 
     } catch (err) {
+      if (_pendingRegenAttachments === _regenIds) _pendingRegenAttachments = null;
       console.error('Regenerate failed:', err);
       if (uiModule) uiModule.showError('Regenerate failed: ' + err.message);
     }
@@ -7578,6 +7755,8 @@ import { invalidateSettings } from './appConfig.js';
   // File-ids carried over from the original user message during a regen, so
   // photos / OCR overrides survive into the new send. Consumed once.
   let _pendingRegenAttachments = null;
+  // Read-only view for tests.
+  export function _pendingRegenAttachmentIds() { return _pendingRegenAttachments; }
 
   /**
    * Called after streaming completes to attach variant navigation if this was a regen.
@@ -7717,20 +7896,8 @@ import { invalidateSettings } from './appConfig.js';
     const sessionId = sessionModule.getCurrentSessionId();
     if (!sessionId) return;
 
-    const keepCount = aiIndex + 1;
-
     try {
-      const res = await fetch(`${API_BASE}/api/session/${sessionId}/fork`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ keep_count: keepCount }),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      const data = await res.json();
-
-      await sessionModule.loadSessions();
-      await sessionModule.selectSession(data.id);
-      if (uiModule) uiModule.showToast(`Forked → ${data.name}`);
+      await _forkSessionAt(aiIndex + 1, '', aiMsgElement.dataset.dbId || '');
     } catch (err) {
       console.error('Fork failed:', err);
       if (uiModule) uiModule.showError('Fork failed: ' + err.message);
@@ -8165,7 +8332,10 @@ import { invalidateSettings } from './appConfig.js';
         if (!res.ok) throw new Error('Server error ' + res.status);
 
         // Re-render body with markdown
-        body.innerHTML = markdownModule.processWithThinking(markdownModule.squashOutsideCode(newContent));
+        markdownModule.replaceWithProcessedMarkdown(
+          body,
+          markdownModule.squashOutsideCode(newContent),
+        );
         msgElement.dataset.raw = newContent;
 
         // Add edited indicator if not already present

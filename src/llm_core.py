@@ -16,6 +16,7 @@ from fastapi import HTTPException
 from typing import Optional, Dict, List, Tuple
 from src.model_context import get_context_length, DEFAULT_CONTEXT, is_local_endpoint
 from src.model_profiles import is_odysseus_merged_tools_model
+from src import model_customization
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
@@ -252,17 +253,24 @@ def _cache_header_identity(headers) -> str:
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
+def _sampling_cache_kwargs(url: str, model: str) -> Dict[str, Dict]:
+    """Pass ``sampling`` only for customized models so uncustomized calls keep their call shape."""
+    sampling = model_customization.cache_key_settings(url, model)
+    return {"sampling": sampling} if sampling else {}
+
+
 def _get_cache_key(url: str, model: str, messages: List[Dict],
                    temperature: float, max_tokens: int, headers=None,
                    thinking_mode: Optional[str] = None,
-                   reasoning_effort: Optional[str] = None) -> str:
+                   reasoning_effort: Optional[str] = None,
+                   sampling: Optional[Dict] = None) -> str:
     """Generate a cache key partitioned by endpoint and credential identity."""
     hashable_messages = []
     for msg in messages:
         sorted_items = tuple(sorted(msg.items()))
         hashable_messages.append(sorted_items)
     
-    content = json.dumps({
+    key = {
         'url': url,
         'model': model, 
         'messages': hashable_messages,
@@ -274,7 +282,11 @@ def _get_cache_key(url: str, model: str, messages: List[Dict],
         # digest only prevents responses from one configured account/route
         # being returned under another route with the same URL and model.
         'header_identity': _cache_header_identity(headers),
-    }, sort_keys=True)
+    }
+    if sampling:
+        # Only customized calls carry this, so uncustomized keys stay unchanged.
+        key['sampling'] = sampling
+    content = json.dumps(key, sort_keys=True)
     return hashlib.sha256(content.encode()).hexdigest()
 
 _response_cache = {}
@@ -592,6 +604,24 @@ def _annotate_usage_model(usage: dict, requested_model: str, actual_model: str) 
     return usage
 
 
+def _annotate_usage_key(usage: dict, headers) -> dict:
+    """Attach the serving credential (masked) to a usage payload (B6).
+
+    Masking matches the provider pool card exactly (``key_pool.mask_key``),
+    so the message meta and the card always show the identical identifier
+    for the key that served the turn. No credential → no field.
+    """
+    try:
+        from src import key_pool
+
+        current = key_pool.current_key(headers)
+        if current:
+            usage["key_masked"] = key_pool.mask_key(current)
+    except Exception:  # pragma: no cover - annotation must never break streaming
+        logger.debug("usage key annotation failed", exc_info=True)
+    return usage
+
+
 def note_model_activity(url: str, model: str):
     """Record that a real upstream request used this endpoint/model."""
     if not url or not model:
@@ -653,8 +683,18 @@ def _get_http_client() -> httpx.AsyncClient:
     global _http_client
     if _http_client is None or _http_client.is_closed:
         from src.tls_overrides import llm_verify
+        from src.url_safety import SafeAsyncTransport
+
+        # Use the same DNS-pinned, direct route as the model endpoint probes.
+        # Passing HTTPX limits to a custom transport would not configure its pool.
         _http_client = httpx.AsyncClient(
-            limits=_http_limits, http2=False, verify=llm_verify(),
+            transport=SafeAsyncTransport(
+                block_private=_model_endpoint_block_private(),
+                verify=llm_verify(),
+                limits=_http_limits,
+            ),
+            trust_env=False,
+            follow_redirects=False,
         )
     return _http_client
 
@@ -995,6 +1035,10 @@ def _remember_kimi_code_user_agent(url: str, user_agent: str) -> None:
     _kimi_code_ua_cache[_kimi_code_base_key(url)] = user_agent
 
 
+def _model_endpoint_block_private() -> bool:
+    return os.getenv("MODELENDPOINT_BLOCK_PRIVATE_IPS", "false").lower() == "true"
+
+
 def apply_kimi_code_headers(headers: Optional[Dict], url: str) -> Dict[str, str]:
     """Pick a Kimi Code User-Agent (cached probe when possible)."""
     h = dict(headers or {})
@@ -1007,11 +1051,21 @@ def apply_kimi_code_headers(headers: Optional[Dict], url: str) -> Dict[str, str]
         return h
     models_url = base_key.rstrip("/") + "/models"
     from src.tls_overrides import llm_verify
+    from src.url_safety import safe_httpx_request
     for ua in KIMI_CODE_USER_AGENTS:
         trial = dict(h)
         trial["User-Agent"] = ua
         try:
-            r = httpx.get(models_url, headers=trial, timeout=8, verify=llm_verify())
+            r = safe_httpx_request(
+                "GET",
+                models_url,
+                block_private=_model_endpoint_block_private(),
+                verify=llm_verify(),
+                follow_redirects=False,
+                httpx_module=httpx,
+                headers=trial,
+                timeout=8,
+            )
         except Exception:
             continue
         if _is_kimi_code_access_denied(r.status_code, r.content):
@@ -1057,14 +1111,36 @@ async def apply_kimi_code_headers_async(client, headers: Optional[Dict], url: st
 
 
 def httpx_get_kimi_aware(url: str, headers: Optional[Dict], **kwargs):
+    from src.tls_overrides import llm_verify
+    from src.url_safety import safe_httpx_request
     h = apply_kimi_code_headers(headers, url)
+    verify = kwargs.pop("verify", llm_verify())
+    follow_redirects = kwargs.pop("follow_redirects", False)
     if not _is_kimi_code_url(url):
-        return httpx.get(url, headers=h, **kwargs)
+        return safe_httpx_request(
+            "GET",
+            url,
+            block_private=_model_endpoint_block_private(),
+            verify=verify,
+            follow_redirects=follow_redirects,
+            httpx_module=httpx,
+            headers=h,
+            **kwargs,
+        )
     last = None
     for ua in _kimi_code_ua_candidates(url):
         trial = dict(h)
         trial["User-Agent"] = ua
-        last = httpx.get(url, headers=trial, **kwargs)
+        last = safe_httpx_request(
+            "GET",
+            url,
+            block_private=_model_endpoint_block_private(),
+            verify=verify,
+            follow_redirects=follow_redirects,
+            httpx_module=httpx,
+            headers=trial,
+            **kwargs,
+        )
         if not _is_kimi_code_access_denied(last.status_code, last.content):
             if last.status_code < 400:
                 _remember_kimi_code_user_agent(url, ua)
@@ -1073,14 +1149,32 @@ def httpx_get_kimi_aware(url: str, headers: Optional[Dict], **kwargs):
 
 
 def httpx_post_kimi_aware(url: str, headers: Optional[Dict], **kwargs):
+    from src.tls_overrides import llm_verify
+    from src.url_safety import safe_httpx_request
+
     h = apply_kimi_code_headers(headers, url)
+    verify = kwargs.pop("verify", llm_verify())
+    follow_redirects = kwargs.pop("follow_redirects", False)
+
+    def post(trial):
+        return safe_httpx_request(
+            "POST",
+            url,
+            block_private=_model_endpoint_block_private(),
+            verify=verify,
+            follow_redirects=follow_redirects,
+            httpx_module=httpx,
+            headers=trial,
+            **kwargs,
+        )
+
     if not _is_kimi_code_url(url):
-        return httpx.post(url, headers=h, **kwargs)
+        return post(h)
     last = None
     for ua in _kimi_code_ua_candidates(url):
         trial = dict(h)
         trial["User-Agent"] = ua
-        last = httpx.post(url, headers=trial, **kwargs)
+        last = post(trial)
         if not _is_kimi_code_access_denied(last.status_code, last.content):
             if last.status_code < 400:
                 _remember_kimi_code_user_agent(url, ua)
@@ -2292,8 +2386,16 @@ def list_model_ids(
     except Exception:
         try:
             if ":11434" in base_chat_url or "ollama" in base_chat_url.lower():
+                from src.url_safety import safe_httpx_request
                 root = base_chat_url.replace("/v1/chat/completions", "").replace("/chat/completions", "").rstrip("/")
-                r = httpx.get(root + "/api/tags", timeout=timeout)
+                r = safe_httpx_request(
+                    "GET",
+                    root + "/api/tags",
+                    block_private=_model_endpoint_block_private(),
+                    follow_redirects=False,
+                    httpx_module=httpx,
+                    timeout=timeout,
+                )
                 r.raise_for_status()
                 return [m.get("name") or m.get("model") for m in (r.json().get("models") or []) if m.get("name") or m.get("model")]
         except Exception as e:
@@ -2335,12 +2437,32 @@ def _apply_explicit_nonstream_reasoning_effort(
         payload["reasoning_effort"] = effort
 
 
-def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LLMConfig.DEFAULT_TEMPERATURE,
+def _nonstream_openai_response_text(msg: Dict, thinking_mode: Optional[str]) -> str:
+    """Return the answer text of an OpenAI-compatible non-streaming message.
+
+    With thinking off the caller wants only the answer, so an empty answer
+    stays empty even when the model spent its whole budget on reasoning.
+    Otherwise reasoning stands in for a missing answer, and Mistral's
+    structured thinking is kept ahead of its text.
+    """
+    thinking_off = _normalize_thinking_mode(thinking_mode) == "off"
+    reasoning = "" if thinking_off else msg.get("reasoning_content")
+    content = msg.get("content")
+    if not isinstance(content, list):
+        return content or reasoning or ""
+    text_part, thinking_part = _normalize_mistral_content(content)
+    if thinking_part and not thinking_off:
+        return thinking_part + "\n\n" + (text_part or "")
+    return text_part or reasoning or ""
+
+
+def llm_call(url: str, model: str, messages: List[Dict], temperature: Optional[float] = None,
              max_tokens: int = LLMConfig.DEFAULT_MAX_TOKENS, headers: Optional[Dict] = None,
              timeout: int = LLMConfig.DEFAULT_TIMEOUT, prompt_type: Optional[str] = None,
              thinking_mode: Optional[str] = None,
              reasoning_effort: Optional[str] = None) -> str:
     """Synchronous LLM call with optional prompt type enhancement."""
+    temperature = model_customization.resolve_temperature(url, model, temperature)
     h = _provider_headers(_detect_provider(url))
     # Tolerate headers that arrive as a JSON string (some sessions stored them
     # double-encoded) — otherwise h.update() throws "dictionary update sequence
@@ -2369,9 +2491,20 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
         messages_copy = non_sys
 
     provider = _detect_provider(url)
+    # Track E2 (opt-in): background work on OpenRouter uses the :free variant
+    # so it cannot spend the operator's credits. Off unless
+    # ODYSSEUS_OPENROUTER_MODEL_SELECTOR=1; foreground turns are never rewritten.
+    try:
+        from src import llm_pacing as _llm_pacing
+
+        model = _llm_pacing.effective_model(url, model, workload)
+    except Exception:  # pragma: no cover - selector is optional
+        pass
+
     cache_key = _get_cache_key(
         url, model, messages_copy, temperature, max_tokens, headers=headers,
         thinking_mode=thinking_mode, reasoning_effort=reasoning_effort,
+        **_sampling_cache_kwargs(url, model),
     )
     cached_response = _get_cached_response(cache_key)
     if cached_response:
@@ -2388,6 +2521,7 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
             model, messages_copy, temperature, max_tokens,
             stream=False, num_ctx=get_context_length(url, model),
         )
+        model_customization.apply_sampling(payload, url, model)
     else:
         target_url = _normalize_openai_chat_url(url)
         if provider == "copilot":
@@ -2403,6 +2537,7 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
         if max_tokens and max_tokens > 0:
             tok_key = "max_completion_tokens" if _uses_max_completion_tokens(model) else "max_tokens"
             payload[tok_key] = max_tokens
+        model_customization.apply_sampling(payload, url, model)
         _apply_local_generation_stability(payload, target_url, model)
         _apply_local_qwen_thinking_mode(payload, target_url, model, thinking_mode)
         _apply_hosted_thinking_mode(payload, provider, model, thinking_mode)
@@ -2412,35 +2547,71 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LL
         if provider == "mistral" and _supports_thinking(model):
             payload["reasoning_effort"] = _MISTRAL_REASONING_EFFORT
         _apply_explicit_nonstream_reasoning_effort(payload, reasoning_effort)
-    try:
-        note_model_activity(target_url, model)
-        r = httpx_post_kimi_aware(target_url, h, json=payload, timeout=timeout)
-    except Exception as e:
-        raise HTTPException(502, f"POST {target_url} failed: {e}")
-    if not r.is_success:
-        raise HTTPException(502, f"Upstream {target_url} -> {r.status_code}: {r.text}")
-    data = r.json()
-    try:
-        if provider == "anthropic":
-            response = _parse_anthropic_response(data)
-        elif provider == "ollama":
-            response = _parse_ollama_response(data)
-        else:
-            msg = data["choices"][0]["message"]
-            content = msg.get("content")
-            if isinstance(content, list):
-                # Mistral structured content — extract thinking + text
-                text_part, thinking_part = _normalize_mistral_content(content)
-                if thinking_part:
-                    response = thinking_part + "\n\n" + (text_part or "")
-                else:
-                    response = text_part or msg.get("reasoning_content") or ""
+    # Same retry/rotation loop as ``llm_call_async`` (B7): a key-scoped
+    # failure (429/quota/auth...) hands the request to the next pooled
+    # credential instead of dying, and transient statuses retry the same
+    # key. The raised errors keep this function's long-standing contract:
+    # HTTP failures surface as 502 carrying the upstream status/body,
+    # connection failures as 502 "POST ... failed".
+    tried_keys: List[str] = []
+    attempt = 0
+    while attempt < LLMConfig.MAX_RETRIES:
+        attempt += 1
+        try:
+            note_model_activity(target_url, model)
+            r = httpx_post_kimi_aware(target_url, h, json=payload, timeout=timeout)
+        except Exception as e:
+            raise HTTPException(502, f"POST {target_url} failed: {e}")
+        if not r.is_success:
+            logger.warning(
+                f"LLM sync call to {target_url} failed (attempt {attempt}): "
+                f"HTTP {r.status_code} {_format_upstream_error(r.status_code, r.text, target_url)}"
+            )
+            rotated = _rotate_nonstream_key(h, target_url, r, tried_keys)
+            if rotated is not None and attempt < LLMConfig.MAX_RETRIES:
+                h = rotated
+                continue
+            if r.status_code in (429, 502, 503, 504) and attempt < LLMConfig.MAX_RETRIES:
+                time.sleep(LLMConfig.RETRY_DELAY)
+                continue
+            raise HTTPException(502, f"Upstream {target_url} -> {r.status_code}: {r.text}")
+        data = r.json()
+        if isinstance(data, dict) and data.get("error"):
+            provider_error = data["error"]
+            status = _provider_stream_error_status(provider_error, default=400)
+            if isinstance(provider_error, dict):
+                detail = provider_error.get("message") or provider_error.get("type") or str(provider_error)
+                rotation_body = " ".join(
+                    str(provider_error.get(k) or "") for k in ("message", "type", "code")
+                )
             else:
-                response = content or msg.get("reasoning_content") or ""
-        _set_cached_response(cache_key, response)
-        return response
-    except Exception:
-        raise HTTPException(502, f"Unexpected schema from {target_url}: {str(data)[:400]}")
+                detail = str(provider_error)
+                rotation_body = detail
+            # 200-with-error-body is a failed key, not a schema surprise:
+            # account for it and rotate like the HTTP-status path (B8/B7).
+            _note_key_failure(h, target_url, status, detail)
+            rotated = _rotate_nonstream_key(
+                h, target_url, r, tried_keys,
+                status_override=status, body_override=rotation_body,
+            )
+            if rotated is not None and attempt < LLMConfig.MAX_RETRIES:
+                h = rotated
+                continue
+            raise HTTPException(502, f"Unexpected schema from {target_url}: {str(data)[:400]}")
+        _note_key_success(h, target_url)
+        try:
+            if provider == "anthropic":
+                response = _parse_anthropic_response(data)
+            elif provider == "ollama":
+                response = _parse_ollama_response(data)
+            else:
+                response = _nonstream_openai_response_text(
+                    data["choices"][0]["message"], thinking_mode
+                )
+            _set_cached_response(cache_key, response)
+            return response
+        except Exception:
+            raise HTTPException(502, f"Unexpected schema from {target_url}: {str(data)[:400]}")
 
 
 def _candidate_is_configured(candidate) -> bool:
@@ -2653,8 +2824,69 @@ async def llm_call_async_with_route_fallback(
     raise HTTPException(503, "All fallback candidates failed")
 
 
-def _rotate_nonstream_key(headers, url, response, tried):
-    """Next credential's headers after a key-scoped HTTP failure, or None."""
+async def _pace_dispatch(url: str, headers, model: str, workload: str) -> None:
+    """Space this dispatch to the provider's published limit (Track E2).
+
+    The Hermes router already paces its own traffic; this is the app path's
+    equivalent, so chat/agent turns stop bursting free tiers. Never raises
+    except on an exhausted ``:free`` daily budget, which the caller turns into
+    the same 429 it would have received anyway — before spending the request.
+    That daily cap is *per key* (the pacer is keyed by credential), so callers
+    first offer the 429 to the key pool via ``_rotate_after_local_cap`` and
+    only surface it when no other pooled key is available.
+    """
+    try:
+        from src import llm_pacing
+    except Exception:  # pragma: no cover - pacing is optional
+        return
+    # Cheap pre-check so local/paid endpoints never even enter the pacer.
+    if not llm_pacing.is_paced_url(url):
+        return
+    try:
+        await llm_pacing.pace_async(url, headers, model=model)
+    except Exception as exc:
+        from src.hermes_pacer import DailyCapExceeded
+
+        if isinstance(exc, DailyCapExceeded):
+            raise HTTPException(429, str(exc))
+        logger.debug("llm pacing skipped (%s)", type(exc).__name__)
+
+
+def _rotate_after_local_cap(headers, url, exc, tried):
+    """Next credential's headers after a *local* daily-cap refusal, or None.
+
+    `_pace_dispatch` refuses before any request is spent, but the refusal is
+    scoped to the current key's own pacer budget. A pooled sibling key has a
+    fresh budget, so — exactly like a provider-returned 429 — the request
+    should be offered to the next key before the 429 is surfaced. Returns
+    ``None`` when the pool has no other key (single-key endpoints keep the
+    plain 429 path). Rotation failures must never break the call, so every
+    error here degrades to ``None``.
+    """
+    try:
+        from src import key_pool
+    except Exception:  # pragma: no cover - rotation is optional
+        return None
+    try:
+        current = key_pool.current_key(headers)
+        rotated = key_pool.rotate_headers(
+            headers, url, status=429, body=str(exc), tried=tried,
+        )
+    except Exception:  # pragma: no cover - rotation must never break the call
+        logger.debug("local-cap key rotation failed", exc_info=True)
+        return None
+    if rotated and current:
+        tried.append(current)
+    return rotated
+
+
+def _rotate_nonstream_key(headers, url, response, tried, *, status_override=None, body_override=None):
+    """Next credential's headers after a key-scoped HTTP failure, or None.
+
+    ``status_override``/``body_override`` exist for B8: a 200 response whose
+    body carries the real error — the HTTP status is 200, so rotation must
+    judge the derived provider status and error text instead.
+    """
     try:
         from src import key_pool
     except Exception:  # pragma: no cover
@@ -2665,6 +2897,8 @@ def _rotate_nonstream_key(headers, url, response, tried):
         body = response.text or ""
     except Exception:
         body = ""
+    if body_override is not None:
+        body = body_override
     try:
         retry_after = key_pool.parse_retry_after(
             (response.headers or {}).get("retry-after")
@@ -2675,8 +2909,9 @@ def _rotate_nonstream_key(headers, url, response, tried):
     try:
         current = key_pool.current_key(headers)
         rotated = key_pool.rotate_headers(
-            headers, url, status=response.status_code, body=body,
-            retry_after=retry_after, tried=tried,
+            headers, url,
+            status=response.status_code if status_override is None else status_override,
+            body=body, retry_after=retry_after, tried=tried,
         )
     except Exception:  # pragma: no cover
         logger.debug("non-stream key rotation failed", exc_info=True)
@@ -2715,7 +2950,7 @@ async def llm_call_async(
     url: str,
     model: str,
     messages: List[Dict],
-    temperature: float = LLMConfig.DEFAULT_TEMPERATURE,
+    temperature: Optional[float] = None,
     max_tokens: int = LLMConfig.DEFAULT_MAX_TOKENS,
     headers: Optional[Dict] = None,
     timeout: int = LLMConfig.STREAM_TIMEOUT,
@@ -2729,6 +2964,7 @@ async def llm_call_async(
     reasoning_effort: Optional[str] = None,
 ) -> str | tuple[str, str]:
     """Asynchronous LLM call using httpx with connection pooling, timeout, retry logic, and performance logging."""
+    temperature = model_customization.resolve_temperature(url, model, temperature)
     provider = _detect_provider(url)
     messages_copy = _sanitize_llm_messages(messages)
 
@@ -2766,6 +3002,7 @@ async def llm_call_async(
     cache_key = _get_cache_key(
         url, model, messages_copy, temperature, max_tokens, headers=headers,
         thinking_mode=thinking_mode, reasoning_effort=reasoning_effort,
+        **_sampling_cache_kwargs(url, model),
     )
     cached_response = _get_cached_response(cache_key)
     if cached_response:
@@ -2851,6 +3088,7 @@ async def llm_call_async(
             model, messages_copy, temperature, max_tokens,
             stream=False, num_ctx=get_context_length(url, model),
         )
+        model_customization.apply_sampling(payload, url, model)
     else:
         target_url = _normalize_openai_chat_url(url)
         h = _provider_headers(provider, headers)
@@ -2877,6 +3115,7 @@ async def llm_call_async(
         if provider == "mistral" and _supports_thinking(model):
             payload["reasoning_effort"] = _MISTRAL_REASONING_EFFORT
         _apply_local_cache_affinity(payload, url, session_id)
+        model_customization.apply_sampling(payload, url, model)
         _apply_local_generation_stability(payload, target_url, model)
         _apply_local_qwen_thinking_mode(payload, target_url, model, thinking_mode)
         _apply_hosted_thinking_mode(payload, provider, model, thinking_mode)
@@ -2894,6 +3133,20 @@ async def llm_call_async(
     while attempt < max_retries:
         attempt += 1
         start = time.time()
+        try:
+            await _pace_dispatch(target_url, h, model, workload)
+        except HTTPException as pace_exc:
+            # Local daily cap on this key: offer the request to the next
+            # pooled key (fresh pacer budget) before surfacing the 429,
+            # mirroring the provider-429 rotation below. Nothing was
+            # dispatched yet, so no request is spent on the capped key.
+            if pace_exc.status_code != 429 or attempt >= max_retries:
+                raise
+            rotated = _rotate_after_local_cap(h, target_url, pace_exc, tried_keys)
+            if rotated is None:
+                raise
+            h = rotated
+            continue
         try:
             async with _local_model_slot(target_url, model, workload):
                 note_model_activity(target_url, model)
@@ -2926,11 +3179,25 @@ async def llm_call_async(
                 status = _provider_stream_error_status(provider_error, default=400)
                 if isinstance(provider_error, dict):
                     detail = provider_error.get("message") or provider_error.get("type") or str(provider_error)
+                    rotation_body = " ".join(
+                        str(provider_error.get(k) or "") for k in ("message", "type", "code")
+                    )
                 else:
                     detail = str(provider_error)
+                    rotation_body = detail
                 # Some providers answer 200 with an error body. That is still a
-                # failed key, not a success: account for it before raising.
+                # failed key, not a success: account for it, then rotate to the
+                # next pooled credential when the failure looks key-scoped
+                # (B8) — exactly like the HTTP-status path above — instead of
+                # raising straight away.
                 _note_key_failure(h, target_url, status, detail)
+                rotated = _rotate_nonstream_key(
+                    h, target_url, r, tried_keys,
+                    status_override=status, body_override=rotation_body,
+                )
+                if rotated is not None and attempt < max_retries:
+                    h = rotated
+                    continue
                 raise HTTPException(status, detail or "Upstream request failed")
             _note_key_success(h, target_url)
             try:
@@ -2945,18 +3212,9 @@ async def llm_call_async(
                 elif provider == "ollama":
                     response = _parse_ollama_response(data)
                 else:
-                    msg = data["choices"][0]["message"]
-                    content = msg.get("content")
-                    if isinstance(content, list):
-                        # Mistral structured content — extract thinking + text
-                        # (same contract as llm_call / stream_llm; see #5435).
-                        text_part, thinking_part = _normalize_mistral_content(content)
-                        if thinking_part:
-                            response = thinking_part + "\n\n" + (text_part or "")
-                        else:
-                            response = text_part or msg.get("reasoning_content") or ""
-                    else:
-                        response = content or msg.get("reasoning_content") or ""
+                    response = _nonstream_openai_response_text(
+                        data["choices"][0]["message"], thinking_mode
+                    )
                 _set_cached_response(
                     cache_key,
                     response,
@@ -3094,7 +3352,7 @@ def _stream_delta_text(chunk: str) -> str:
     return delta if isinstance(delta, str) else ""
 
 
-async def stream_llm(url: str, model: str, messages: List[Dict], temperature: float = LLMConfig.DEFAULT_TEMPERATURE,
+async def stream_llm(url: str, model: str, messages: List[Dict], temperature: Optional[float] = None,
                      max_tokens: int = LLMConfig.DEFAULT_MAX_TOKENS, headers: Optional[Dict] = None,
                      timeout: int = LLMConfig.STREAM_TIMEOUT, prompt_type: Optional[str] = None,
                      tools: Optional[List[Dict]] = None, session_id: Optional[str] = None,
@@ -3122,10 +3380,60 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
     tool_emitted = False
     continuations = 0
     max_continuations = 3
+    # B5: a rotation (provider error or local pace cap) happened on the last
+    # iteration; tell the UI once, at the top of the next one, so the user
+    # can see the turn continued on another key without interrupting text.
+    rotation_pending = False
+    rotation_continued = False
+    # B3/B4: a continuation attempt whose prefilled assistant turn the
+    # provider rejects. ``original_error_chunk`` is the failure that
+    # triggered the attempt, re-emitted verbatim if the prefill is refused
+    # so the user sees the real problem, not the confusing 4xx about
+    # "assistant"/"prefill". ``buffered_chunks`` holds not-yet-shown SSE
+    # chunks (B4) while this endpoint is known to refuse prefill: a failure
+    # before the flush can restart invisibly because nothing was emitted.
+    continuation_attempted = False
+    original_error_chunk = ""
+    buffer_limit = _prefill_buffer_limit(url)
+    buffer_done = buffer_limit <= 0
+    buffered_chunks: List[str] = []
+    buffer_token_count = 0
 
     while True:
         rotated = False
+        if rotation_pending:
+            rotation_pending = False
+            yield f'data: {json.dumps({"type": "resumed", "continued": rotation_continued})}\n\n'
+        try:
+            await _pace_dispatch(target_url, active_headers, model, workload)
+        except HTTPException as pace_exc:
+            # Local daily cap on this key, before anything was sent on this
+            # iteration: rotate like a pre-output provider error. A partial
+            # tool stream must never restart (double execution), so renewal
+            # is refused once tools have emitted — same guard as below.
+            if pace_exc.status_code != 429 or tool_emitted:
+                raise
+            rotated_headers = _rotate_after_local_cap(
+                active_headers, url, pace_exc, tried_keys,
+            )
+            if rotated_headers is None:
+                raise
+            active_headers = rotated_headers
+            rotation_pending = True
+            rotation_continued = bool(partial_text)
+            continue
         async with _local_model_slot(target_url, model, workload):
+            from src.agent_runtime.authority import active_request_authority
+
+            authority = active_request_authority()
+            if authority is not None and not authority.owner_is_current():
+                raise _FallbackIneligibleHTTPException(403, "The account for this operation is no longer active.")
+            emitted_this_attempt = False
+            attempt_buffering = (
+                buffer_limit > 0
+                and not buffer_done
+                and not _prefill_supported(url)
+            )
             async for chunk in _stream_llm_inner(
                 url,
                 model,
@@ -3143,15 +3451,43 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
             ):
                 status, message = _stream_error_payload(chunk)
                 if status is not None:
+                    # B3: a continuation attempt refused before emitting a
+                    # token names the prefill itself ("assistant"/"prefill"/
+                    # "last message"). Remember the endpoint refuses prefill,
+                    # stop burning continuations on it, and surface the
+                    # original failure instead of the confusing 4xx.
+                    if (
+                        continuation_attempted
+                        and not emitted_this_attempt
+                        and 400 <= status < 500
+                        and _PREFILL_REJECT_RE.search(message or "")
+                    ):
+                        _mark_prefill_unsupported(url)
+                        logger.info(
+                            "key pool: provider rejected assistant prefill "
+                            "(status=%s, url=%s); continuation will be skipped",
+                            status, url,
+                        )
+                        for held in buffered_chunks:
+                            yield held
+                        buffered_chunks.clear()
+                        buffer_done = True
+                        yield original_error_chunk or chunk
+                        return
                     # Nothing shown yet, or the answer stopped mid-sentence: both
                     # are recoverable on another key. A partial tool-call stream
                     # is not: restarting it would double-execute tools.
+                    # Held-back (B4) text was never shown, so it does not block
+                    # an invisible restart; an endpoint known to refuse
+                    # prefill skips continuation entirely (B3).
                     can_resume = (
                         bool(partial_text)
                         and not tool_emitted
                         and continuations < max_continuations
+                        and _prefill_supported(url)
                     )
-                    can_restart = not partial_text and not tool_emitted
+                    shown_text = "" if attempt_buffering else partial_text
+                    can_restart = not shown_text and not tool_emitted
                     if can_resume or can_restart:
                         rotated_headers = _rotate_stream_key(
                             active_headers, url, status, message, tried_keys,
@@ -3159,10 +3495,31 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
                         if rotated_headers is not None:
                             active_headers = rotated_headers
                             rotated = True
+                            rotation_pending = True
+                            rotation_continued = can_resume
                             if can_resume:
                                 continuations += 1
+                                continuation_attempted = True
+                                original_error_chunk = chunk
                                 call_messages = _continuation_messages(messages, partial_text)
+                            else:
+                                # Invisible restart: held-back chunks were
+                                # never shown, so drop them and re-run clean.
+                                partial_text = ""
+                                buffered_chunks.clear()
+                                buffer_token_count = 0
+                                continuation_attempted = False
+                                original_error_chunk = ""
+                                call_messages = messages
                             break
+                    # Terminal error: flush held chunks first so shown text
+                    # still precedes the failure, then surface the error.
+                    for held in buffered_chunks:
+                        yield held
+                    buffered_chunks.clear()
+                    buffer_done = True
+                    yield chunk
+                    continue
                 if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                     body = chunk[6:].strip()
                     if '"tool_calls"' in body or '"type": "tool' in body:
@@ -3170,8 +3527,23 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
                 delta = _stream_delta_text(chunk)
                 if delta:
                     partial_text += delta
-                yield chunk
+                    emitted_this_attempt = True
+                if attempt_buffering:
+                    buffered_chunks.append(chunk)
+                    if delta:
+                        buffer_token_count += 1
+                        if buffer_token_count >= buffer_limit:
+                            for held in buffered_chunks:
+                                yield held
+                            buffered_chunks.clear()
+                            buffer_done = True
+                            attempt_buffering = False
+                else:
+                    yield chunk
         if not rotated:
+            for held in buffered_chunks:
+                yield held
+            buffered_chunks.clear()
             return
 
 
@@ -3208,7 +3580,45 @@ def _continuation_messages(messages: List[Dict], partial_text: str) -> List[Dict
     return list(messages) + [{"role": "assistant", "content": partial_text}]
 
 
-async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperature: float = LLMConfig.DEFAULT_TEMPERATURE,
+# B3: providers that refuse a prefilled assistant turn say so with a 4xx
+# naming the prefill ("assistant"/"prefill"/"last message") before emitting
+# any token. Other failures after a continuation attempt are ordinary
+# key-scoped errors and keep rotating as before.
+_PREFILL_REJECT_RE = re.compile(r"assistant|prefill|last message", re.IGNORECASE)
+
+
+def _prefill_supported(url: str) -> bool:
+    """Endpoint prefill fact from the pool cache (default True). Never raises."""
+    try:
+        from src import key_pool
+
+        return key_pool.supports_assistant_prefill(url)
+    except Exception:  # pragma: no cover - detection must never break streaming
+        logger.debug("prefill support lookup failed", exc_info=True)
+        return True
+
+
+def _mark_prefill_unsupported(url: str) -> None:
+    try:
+        from src import key_pool
+
+        key_pool.mark_prefill_unsupported(url)
+    except Exception:  # pragma: no cover - detection must never break streaming
+        logger.debug("prefill-unsupported marking failed", exc_info=True)
+
+
+def _prefill_buffer_limit(url: str) -> int:
+    """B4 opt-in buffer size for this endpoint (0 = off). Never raises."""
+    try:
+        from src import key_pool
+
+        return key_pool.prefill_buffer_tokens(url)
+    except Exception:  # pragma: no cover - detection must never break streaming
+        logger.debug("prefill buffer lookup failed", exc_info=True)
+        return 0
+
+
+async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperature: Optional[float] = None,
                             max_tokens: int = LLMConfig.DEFAULT_MAX_TOKENS, headers: Optional[Dict] = None,
                             timeout: int = LLMConfig.STREAM_TIMEOUT, prompt_type: Optional[str] = None,
                             tools: Optional[List[Dict]] = None, session_id: Optional[str] = None,
@@ -3223,6 +3633,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
       - event: error                       — errors
       - data: [DONE]                       — end of stream
     """
+    temperature = model_customization.resolve_temperature(url, model, temperature)
     provider = _detect_provider(url)
     messages_copy = _sanitize_llm_messages(messages)
 
@@ -3253,6 +3664,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
             model, messages_copy, temperature, max_tokens,
             stream=True, tools=tools, num_ctx=get_context_length(url, model),
         )
+        model_customization.apply_sampling(payload, url, model)
     elif provider == "chatgpt-subscription":
         target_url = _normalize_chatgpt_subscription_url(url)
         h = _provider_headers(provider, headers)
@@ -3295,6 +3707,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
         ):
             payload["think"] = False
         _apply_local_cache_affinity(payload, url, session_id)
+        model_customization.apply_sampling(payload, url, model)
         _apply_local_generation_stability(payload, target_url, model)
         _apply_local_qwen_thinking_mode(payload, target_url, model, thinking_mode)
         _apply_hosted_thinking_mode(payload, provider, model, thinking_mode)
@@ -3405,6 +3818,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                                     model,
                                     _responses_actual_model,
                                 )
+                                _annotate_usage_key(normalized_usage, headers)
                                 yield f'data: {json.dumps({"type": "usage", "data": normalized_usage})}\n\n'
                         yield "data: [DONE]\n\n"
                         return
@@ -3511,6 +3925,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                                     model,
                                     _ollama_actual_model,
                                 )
+                                _annotate_usage_key(normalized_usage, headers)
                                 yield f'data: {json.dumps({"type": "usage", "data": normalized_usage})}\n\n'
                         yield "data: [DONE]\n\n"
                         return
@@ -3658,6 +4073,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                                     model,
                                     _anth_actual_model,
                                 )
+                                _annotate_usage_key(normalized_usage, headers)
                                 yield f'data: {json.dumps({"type": "usage", "data": normalized_usage})}\n\n'
                             yield "data: [DONE]\n\n"
                             return
@@ -3928,6 +4344,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                                         _usage_data["model"] = _actual_model
                                         if not _same_model_identity(_actual_model, model):
                                             _usage_data["requested_model"] = model
+                                    _annotate_usage_key(_usage_data, headers)
                                     yield f'data: {json.dumps({"type": "usage", "data": _usage_data})}\n\n'
                                 elif "choices" in j:
                                     _c0 = (j["choices"] or [None])[0]
@@ -4663,7 +5080,12 @@ def _provider_stream_error_status(error, *, default: int = 400) -> int:
     else:
         marker = str(error or "").lower()
 
-    if "insufficient_quota" in marker or "billing" in marker:
+    if (
+        "insufficient_quota" in marker
+        or "insufficient_balance" in marker
+        or "insufficient balance" in marker
+        or "billing" in marker
+    ):
         return 402
     if any(token in marker for token in ("authentication", "unauthorized", "invalid api key", "invalid_api_key")):
         return 401

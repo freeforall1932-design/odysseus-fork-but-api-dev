@@ -94,12 +94,41 @@ def test_gateway_paths_and_style_inference():
     assert not cb.model_supported("google") and not cb.model_supported("openai-responses")
 
 
+def test_group_variants_all_unsupported_registers_nothing():
+    # D2 decision (2026-12-24): Gemini-native and OpenAI-Responses stay
+    # hidden until a live license (D1) verifies the gateway shapes. A
+    # catalogue with only those styles must produce zero registerable
+    # variants — never a broken endpoint.
+    models = [
+        {"id": "gemini-2.5-flash", "api_style": "google"},
+        {"id": "gpt-5-codex", "api_style": "openai-responses"},
+    ]
+    grouped = cb.group_variants(models)
+    assert grouped["variants"] == []
+    unsupported = {u["api_style"]: u["model_ids"] for u in grouped["unsupported"]}
+    assert unsupported == {"google": ["gemini-2.5-flash"], "openai-responses": ["gpt-5-codex"]}
+
+
+def test_group_variants_unknown_future_style_stays_hidden():
+    # A gateway style Odysseus has never seen must default-hide, not
+    # misregister as a supported endpoint.
+    models = [{"id": "future-model-1", "api_style": "vertex"}]
+    grouped = cb.group_variants(models)
+    assert grouped["variants"] == []
+    assert grouped["unsupported"] == [
+        {"api_style": "vertex", "label": "vertex", "model_ids": ["future-model-1"]}
+    ]
+
+
 def test_key_helpers_never_reveal_the_key():
     masked = cb.mask_key(LICENSE)
     assert masked.startswith("cbx-") and masked.endswith("6789")
     assert LICENSE not in masked
     short = cb.mask_key("abcd")
     assert len(short) == 4 and short.startswith("ab") and "cd" not in short
+    # 9–12 char keys: first 2 chars + padding only, never the tail.
+    ten = cb.mask_key("0123456789")
+    assert ten == "01********" and "89" not in ten and "234567" not in ten
 
 
 # --------------------------------------------------------------------------- discovery

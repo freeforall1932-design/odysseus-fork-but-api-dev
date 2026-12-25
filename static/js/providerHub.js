@@ -67,6 +67,161 @@ export function mergePool(existing, additions, max = 60) {
 
 export const refOf = (e) => `${e.endpoint_id}::${e.model}`;
 
+// Team tab (Track A6): pure helpers, exported for tests.
+export const TEAM_ROLES = [
+  { key: 'architect', label: 'Architect' },
+  { key: 'implementer', label: 'Implementer' },
+  { key: 'reviewer', label: 'Reviewer' },
+];
+
+export function teamRoleLabel(key) {
+  const role = TEAM_ROLES.find((r) => r.key === key);
+  return role ? role.label : String(key || '');
+}
+
+export function teamEventState(events, ev) {
+  const state = { roles: {}, merged: '', status: '', round: 0, maxRounds: 0, used: 0, limit: 0, verdict: '' };
+  const apply = (e) => {
+    if (!e) return;
+    if (e.type === 'start') { state.used = e.calls || state.used; state.limit = e.max_calls || state.limit; state.maxRounds = e.max_revisions || state.maxRounds; }
+    else if (e.type === 'role_done') state.roles[e.role] = e.text || '';
+    else if (e.type === 'role_failed') { state.roles[e.role] = `Failed: ${e.message || ''}`; state.status = 'failed'; }
+    else if (e.type === 'revision') { state.round = e.round || 0; state.maxRounds = e.max_rounds || state.maxRounds; }
+    else if (e.type === 'budget') { state.status = 'budget'; state.used = e.used || state.used; state.limit = e.limit || state.limit; }
+    else if (e.type === 'done') {
+      state.merged = e.merged || ''; state.status = e.stopped === 'budget' ? 'budget' : 'done';
+      state.verdict = e.verdict || ''; state.used = e.calls || state.used; state.limit = e.limit || state.limit;
+      state.round = e.revisions || state.round;
+    } else if (e.type === 'error') state.status = `error: ${e.message || ''}`;
+    if (e.used) state.used = e.used;
+  };
+  for (const e of events || []) apply(e);
+  apply(ev);
+  return state;
+}
+
+// A7 — one compact line for the run's budget/verdict, or '' when nothing to say.
+export function teamBudgetLine(state) {
+  if (!state) return '';
+  const parts = [];
+  if (state.limit) parts.push(`calls ${state.used || 0}/${state.limit}`);
+  if (state.round) parts.push(`revision ${state.round}${state.maxRounds ? `/${state.maxRounds}` : ''}`);
+  if (state.verdict) parts.push(state.verdict);
+  if (state.status === 'budget') parts.push('stopped at call cap');
+  return parts.join(' · ');
+}
+
+// Hermes run pane (Track E4): pure helpers, exported for tests.
+// One row per harness event so the pane stays a dumb renderer.
+export function hermesStepRow(ev) {
+  if (!ev) return null;
+  if (ev.type === 'step') {
+    return { kind: 'step', label: `step ${ev.step || ''}`.trim(), text: ev.text || '', cls: '' };
+  }
+  if (ev.type === 'tool') {
+    const name = ev.name || 'tool';
+    return {
+      kind: 'tool',
+      label: `${name}${ev.ok ? '' : ' — failed'}`,
+      text: ev.ok ? (ev.output || '') : (ev.error || 'failed'),
+      cls: ev.ok ? 'ok' : 'err',
+    };
+  }
+  if (ev.type === 'compact') {
+    return { kind: 'compact', label: 'compacted', text: `${ev.chars || 0} chars in transcript`, cls: '' };
+  }
+  if (ev.type === 'done') {
+    return { kind: 'done', label: 'done', text: ev.final || '', cls: 'ok' };
+  }
+  if (ev.type === 'error') {
+    return { kind: 'error', label: 'stopped', text: ev.message || '', cls: 'err' };
+  }
+  return null;
+}
+
+// Running counters shown above the log: steps, tool calls, caps.
+export function hermesRunState(state, ev) {
+  const next = { steps: 0, toolCalls: 0, maxSteps: 0, maxToolCalls: 0, status: '', compactions: 0 };
+  Object.assign(next, state || {});
+  const apply = (e) => {
+    if (!e) return;
+    if (e.type === 'start') {
+      next.maxSteps = e.max_steps || next.maxSteps;
+      next.maxToolCalls = e.max_tool_calls || next.maxToolCalls;
+      next.status = 'running';
+    } else if (e.type === 'step') { next.steps = e.step || next.steps; }
+    else if (e.type === 'tool') { next.toolCalls += 1; }
+    else if (e.type === 'compact') { next.compactions = e.compactions || next.compactions; }
+    else if (e.type === 'done') {
+      next.status = 'done';
+      next.steps = e.steps || next.steps;
+      next.toolCalls = e.tool_calls || next.toolCalls;
+      next.compactions = e.compactions || next.compactions;
+    } else if (e.type === 'error') { next.status = 'error'; }
+  };
+  apply(ev);
+  return next;
+}
+
+// "3/12 steps · 2/20 tool calls · 1 compaction" — or '' before a run starts.
+export function hermesBudgetText(state) {
+  if (!state || !state.status) return '';
+  const parts = [
+    `${state.steps || 0}/${state.maxSteps || 0} steps`,
+    `${state.toolCalls || 0}/${state.maxToolCalls || 0} tool calls`,
+  ];
+  if (state.compactions) parts.push(`${state.compactions} compaction${state.compactions === 1 ? '' : 's'}`);
+  return parts.join(' · ');
+}
+
+// The pacing/degraded summary from /api/hermes/status, as one line.
+export function hermesStatusText(status) {
+  if (!status) return '';
+  const parts = [];
+  if (status.degraded) parts.push('llm_core fallback (no litellm)');
+  else if (status.litellm && status.litellm.ok) parts.push(`litellm ${status.litellm.version}`);
+  if (typeof status.nvidia_key_count === 'number') parts.push(`${status.nvidia_key_count} NVIDIA key${status.nvidia_key_count === 1 ? '' : 's'}`);
+  if (status.openrouter_configured) parts.push(`OpenRouter ${status.openrouter_daily_cap || 50}/day`);
+  const pacing = status.app_pacing || {};
+  if (pacing.enabled === false) parts.push('pacing off');
+  return parts.join(' · ');
+}
+
+// Track E3 — map a "Build my council" payload onto the pane's member rows.
+// Only refs the pane can still resolve are kept, and the chair comes back only
+// if it is in the pool. Returns {members, chair, chairFallbacks, note}.
+export function councilFromBuild(built, pool) {
+  const refs = new Set((pool || []).map((e) => refOf(e)));
+  const members = [];
+  const seen = new Set();
+  for (const m of (built && built.members) || []) {
+    if (!m || !m.ref || !refs.has(m.ref) || seen.has(m.ref)) continue;
+    seen.add(m.ref);
+    const fallbacks = (m.fallbacks || []).filter((r) => refs.has(r) && r !== m.ref);
+    members.push({ ref: m.ref, persona: m.persona || '', fallbacks });
+  }
+  const chair = built && built.chair && refs.has(built.chair) ? built.chair : '';
+  const chairFallbacks = ((built && built.chair_fallbacks) || []).filter((r) => refs.has(r) && r !== chair);
+  const bits = [];
+  if (built && built.note) bits.push(built.note);
+  if (built && built.rpm && built.rpm.single_endpoint) bits.push(built.rpm.note);
+  return { members, chair, chairFallbacks, note: bits.filter(Boolean).join(' ') };
+}
+
+// Track E3 — one line of RPM cost for a council before it runs. With distinct
+// endpoints the calls spread; with one endpoint they queue behind one key's
+// limit, so the line says so instead of only counting calls.
+export function councilCostText(calls, members) {
+  const refs = (members || []).map((m) => m && m.ref).filter(Boolean);
+  if (!refs.length) return '';
+  const endpoints = new Set(refs.map((r) => r.split('::')[0]));
+  const base = `${calls} call${calls === 1 ? '' : 's'}`;
+  if (endpoints.size === 1) {
+    return `${base} on one endpoint — they queue behind one key's limit (paced per key).`;
+  }
+  return `${base} across ${endpoints.size} endpoints — paced per key, so they can run in parallel.`;
+}
+
 // Chatbox AI returns one catalog spanning several gateway protocols. Group the
 // ticked models the same way the server does, so each gateway becomes its own
 // endpoint (OpenAI-compatible and Anthropic-compatible today).
@@ -112,6 +267,24 @@ export function licenseQuotaText(summary) {
   if (s.expires_at) parts.push(`until ${String(s.expires_at).slice(0, 10)}`);
   else if (s.status) parts.push(String(s.status));
   return parts.join(' · ');
+}
+
+// Chatbox AI gateway hosts (mirrors src.chatbox_ai.KNOWN_API_ORIGINS; the
+// backend re-checks authoritatively, including any env-configured origin).
+// Pooled Chatbox licenses would rotate without their Instance-Id seat
+// header, so the key-pool card hides those endpoints (B9).
+const CHATBOX_HOSTS = new Set([
+  'api.chatboxai.app', 'chatboxai.app', 'api.ai-chatbox.com', 'api.chatboxapp.xyz',
+]);
+
+export function isChatboxEndpointUrl(baseUrl) {
+  try {
+    const u = new URL(baseUrl || '');
+    return (u.protocol === 'http:' || u.protocol === 'https:')
+      && CHATBOX_HOSTS.has(u.hostname.toLowerCase());
+  } catch (_) {
+    return false;
+  }
 }
 
 // One line per pooled credential: "sk-abc…1234 · backup · cooling 42s (429)".
@@ -600,6 +773,7 @@ function connectPane() {
   const keysStatus = h('div', { class: 'hub-status', role: 'status' });
   const keysInput = h('input', { class: 'hub-input', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'Paste the extra API key', 'aria-label': 'Extra API key' });
   const keysLabel = h('input', { class: 'hub-input', type: 'text', placeholder: 'Label (optional)', 'aria-label': 'Key label' });
+  const keysPriority = h('input', { class: 'hub-input', type: 'number', min: '-1000', max: '1000', step: '1', placeholder: '0', title: 'Lower is tried first; equal priorities rotate least-recently-used', 'aria-label': 'Key priority' });
   const keysAddBtn = h('button', { class: 'hub-btn primary', type: 'button' }, 'Add key');
   const keysResetBtn = h('button', { class: 'hub-btn', type: 'button' }, 'Reset cooldowns');
   let keyEndpoints = [];
@@ -618,6 +792,21 @@ function connectPane() {
     for (const key of keys) {
       const row = h('div', { class: 'hub-model' },
         h('span', {}, poolKeyLabel(key)),
+        key.persisted ? h('input', {
+          class: 'hub-input', type: 'number', min: '-1000', max: '1000', step: '1',
+          value: String(key.priority ?? 0),
+          style: 'width: 5.5em',
+          title: 'Priority — lower is tried first',
+          'aria-label': `Priority for ${key.masked || 'key'}`,
+          onchange: async (ev) => {
+            const next = parseInt(ev.target.value, 10);
+            if (!Number.isFinite(next)) { ev.target.value = String(key.priority ?? 0); return; }
+            try {
+              await api(`/api/providers/keys/${encodeURIComponent(key.id)}`, { method: 'PATCH', json: { priority: next } });
+              await loadPoolStatus();
+            } catch (err) { sayKeys(err.message, 'err'); }
+          },
+        }) : null,
         key.persisted ? h('button', {
           class: 'hub-btn', type: 'button',
           onclick: async () => {
@@ -641,12 +830,18 @@ function connectPane() {
     try {
       const listing = await api('/api/model-endpoints');
       const rows = Array.isArray(listing) ? listing : (listing.endpoints || []);
-      keyEndpoints = rows.filter((e) => e && e.id);
+      // Chatbox AI endpoints are excluded until pooled licenses can carry
+      // their own Instance-Id seat header (B9); the backend rejects adds too.
+      keyEndpoints = rows.filter((e) => e && e.id && !isChatboxEndpointUrl(e.base_url));
       const previous = keysEpSel.value;
       keysEpSel.textContent = '';
       for (const ep of keyEndpoints) keysEpSel.append(h('option', { value: ep.id }, ep.name || ep.id));
       if (previous && keyEndpoints.some((e) => e.id === previous)) keysEpSel.value = previous;
       await loadPoolStatus();
+      if (!keyEndpoints.length && rows.some((e) => e && e.id)) {
+        keysArea.append(h('div', { class: 'hub-note' },
+          'Chatbox AI endpoints cannot pool keys yet — each license needs its own activated Instance-Id.'));
+      }
     } catch (err) { sayKeys(`Could not load endpoints: ${err.message}`, 'err'); }
   }
 
@@ -660,9 +855,12 @@ function connectPane() {
     try {
       const d = await api('/api/providers/keys', {
         method: 'POST',
-        json: { endpoint_id: endpointId, api_key: apiKey, label: keysLabel.value.trim() },
+        json: {
+          endpoint_id: endpointId, api_key: apiKey, label: keysLabel.value.trim(),
+          priority: keysPriority.value.trim() === '' ? 0 : (parseInt(keysPriority.value, 10) || 0),
+        },
       });
-      keysInput.value = ''; keysLabel.value = '';
+      keysInput.value = ''; keysLabel.value = ''; keysPriority.value = '';
       renderPoolStatus(d.pool);
       sayKeys('Key added. Requests rotate to it when the first one is rate-limited.', 'ok');
     } catch (err) { sayKeys(err.message, 'err'); }
@@ -684,6 +882,7 @@ function connectPane() {
     keysArea,
     h('div', { class: 'hub-row' }, h('label', {}, 'Additional key'), keysInput),
     h('div', { class: 'hub-row' }, h('label', {}, 'Label'), keysLabel),
+    h('div', { class: 'hub-row' }, h('label', {}, 'Priority'), keysPriority),
     h('div', { class: 'hub-inline' }, keysAddBtn, keysResetBtn),
     keysStatus);
 
@@ -781,6 +980,7 @@ const MODES = [['debate', 'Debate: members revise after reading each other'], ['
 function councilPane() {
   let pool = [];
   let members = [];
+  let chairFallbacks = [];
   let abort = null;
   const modeSel = h('select', { class: 'hub-input', 'aria-label': 'Council mode' }, MODES.map(([v, t]) => h('option', { value: v }, t)));
   const rounds = h('select', { class: 'hub-input', 'aria-label': 'Rounds' }, [1, 2, 3].map((n) => h('option', { value: n, ...(n === 2 ? { selected: true } : {}) }, `${n} round${n > 1 ? 's' : ''}`)));
@@ -793,6 +993,7 @@ function councilPane() {
   const question = h('textarea', { class: 'hub-input', placeholder: 'What should the council work on?', 'aria-label': 'Question' });
   const membersBox = h('div', { class: 'hub-members' });
   const addMember = h('button', { class: 'hub-btn', type: 'button' }, 'Add member');
+  const buildBtn = h('button', { class: 'hub-btn', type: 'button', title: 'Pick distinct models from your pool and fill the seats for you' }, 'Build my council');
   const estimate = h('div', { class: 'hub-note' });
   const runBtn = h('button', { class: 'hub-btn primary', type: 'button' }, 'Run council');
   const status = h('div', { class: 'hub-status', role: 'status' });
@@ -829,7 +1030,7 @@ function councilPane() {
       if (!members.length) { estimate.textContent = ''; return; }
       try {
         const p = await api('/api/council/plan', { method: 'POST', json: { mode: modeSel.value, members: members.length, rounds: Number(rounds.value) } });
-        estimate.textContent = `About ${p.calls} model calls, roughly ${p.x_single_call}× the tokens of one answer (rough estimate).`;
+        estimate.textContent = `About ${p.calls} model calls, roughly ${p.x_single_call}× the tokens of one answer (rough estimate). ${councilCostText(p.calls, members)}`;
       } catch (_) { estimate.textContent = ''; }
     }, 150);
   }
@@ -845,10 +1046,14 @@ function councilPane() {
     } else if (ev.type === 'draft') {
       addCard(`Worker draft · ${nameOf(ev.ref)}`, ev.text, { open: true, tag: ev.ok ? '' : 'no draft' });
     } else if (ev.type === 'member') {
-      const tag = ev.refused ? 'declined' : (!ev.ok ? `failed${ev.error ? ` (${ev.error})` : ''}` : '');
+      const fellBack = ev.ok && ev.answered_ref && ev.answered_ref !== ev.ref;
+      const tag = ev.refused ? 'declined'
+        : (!ev.ok ? `failed${ev.error ? ` (${ev.error})` : ''}` : (fellBack ? `fallback: ${nameOf(ev.answered_ref)}` : ''));
       addCard(`${ev.name} · round ${ev.round}`, ev.text || '(no answer)', { open: ev.round === 1 && ev.ok, tag });
     } else if (ev.type === 'chair') {
-      const card = addCard('Final answer (chair)', ev.text, { open: true, cls: 'final', tag: ev.refused ? 'declined' : '' });
+      const fellBack = ev.answered_ref && ev.answered_ref !== ev.ref;
+      const tag = ev.refused ? 'declined' : (fellBack ? `fallback: ${nameOf(ev.answered_ref)}` : '');
+      const card = addCard('Final answer (chair)', ev.text, { open: true, cls: 'final', tag });
       const copy = h('button', { class: 'hub-btn', type: 'button' }, 'Copy');
       copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(ev.text); copy.textContent = 'Copied'; } catch (_) { copy.textContent = 'Copy failed'; } });
       card.append(copy);
@@ -868,7 +1073,9 @@ function councilPane() {
     if (modeSel.value === 'verify' && !workerSel.value) { say('Verify mode needs a worker model.', 'err'); return; }
     out.textContent = ''; say('Running…');
     abort = new AbortController(); runBtn.textContent = 'Stop';
-    const body = { question: q, mode: modeSel.value, members: members.map((m) => ({ ref: m.ref, persona: m.persona || undefined })), chair: chairSel.value,
+    const body = { question: q, mode: modeSel.value,
+      members: members.map((m) => ({ ref: m.ref, persona: m.persona || undefined, fallbacks: m.fallbacks || [] })),
+      chair: chairSel.value, chair_fallbacks: chairFallbacks,
       rounds: Number(rounds.value), worker: modeSel.value === 'verify' ? workerSel.value : '', skill: skillSel.value, skill_scope: scopeSel.value, keep_local: keepLocal.checked };
     try {
       const res = await fetch('/api/council/run', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: abort.signal });
@@ -884,6 +1091,23 @@ function councilPane() {
     finally { abort = null; runBtn.textContent = 'Run council'; }
   }
 
+  async function buildCouncil() {
+    buildBtn.disabled = true;
+    try {
+      const built = await api('/api/council/build', { method: 'POST', json: {
+        members: Math.max(1, members.length || 4), mode: modeSel.value,
+        rounds: Number(rounds.value), keep_local: keepLocal.checked } });
+      const applied = councilFromBuild(built, pool);
+      if (!applied.members.length) { say('The pool has no usable model for a council yet. Connect a provider first.', 'err'); return; }
+      members = applied.members;
+      if (applied.chair) chairSel.value = applied.chair;
+      chairFallbacks = applied.chairFallbacks;
+      renderMembers(); refreshEstimate();
+      say(applied.note || `Built ${members.length} seats.`, 'ok');
+    } catch (err) { say(err.message, 'err'); } finally { buildBtn.disabled = false; }
+  }
+
+  buildBtn.addEventListener('click', buildCouncil);
   modeSel.addEventListener('change', () => { workerRow.classList.toggle('hidden', modeSel.value !== 'verify'); rounds.classList.toggle('hidden', modeSel.value !== 'debate'); refreshEstimate(); });
   rounds.addEventListener('change', refreshEstimate);
   addMember.addEventListener('click', () => { if (pool.length) { members.push({ ref: refOf(pool[members.length % pool.length]), persona: '' }); renderMembers(); refreshEstimate(); } });
@@ -891,7 +1115,7 @@ function councilPane() {
 
   const el = h('section', { class: 'hub-pane hidden', dataset: { pane: 'council' } },
     h('div', { class: 'hub-note' }, 'A council is separate calls, not one mind: each member is its own request, and the app pastes their answers into each other’s next prompt. The same model can sit in several seats, each with a different persona.'),
-    h('div', { class: 'hub-label' }, 'Members'), membersBox, h('div', { class: 'hub-inline' }, addMember),
+    h('div', { class: 'hub-label' }, 'Members'), membersBox, h('div', { class: 'hub-inline' }, addMember, buildBtn),
     h('div', { class: 'hub-inline' }, modeSel, rounds), workerRow,
     h('div', { class: 'hub-row' }, h('label', {}, 'Chair (writes the final answer; does not vote)'), chairSel),
     h('div', { class: 'hub-inline' }, skillSel, scopeSel, h('label', {}, keepLocal, ' Keep-local: offline models only')),
@@ -929,13 +1153,209 @@ function councilPane() {
   };
 }
 
+// --------------------------------------------------------------------------- Team tab (Track A6)
+function teamPane() {
+  let roles = TEAM_ROLES.map((r) => ({ ...r, enabled: true }));
+  let abort = null;
+  const task = h('textarea', { class: 'hub-input', placeholder: 'What should the team build?', 'aria-label': 'Team task' });
+  const rolesBox = h('div', { class: 'hub-members' });
+  const runBtn = h('button', { class: 'hub-btn primary', type: 'button' }, 'Run team');
+  const status = h('div', { class: 'hub-status', role: 'status' });
+  const out = h('div', { class: 'hub-out' });
+  const say = (text, cls = '') => { status.textContent = text; status.className = `hub-status ${cls}`.trim(); };
+
+  function renderRoles() {
+    rolesBox.textContent = '';
+    roles.forEach((r) => {
+      const box = h('input', { type: 'checkbox', checked: r.enabled, 'aria-label': `Role ${r.label}` });
+      box.addEventListener('change', () => { r.enabled = box.checked; });
+      rolesBox.append(h('div', { class: 'hub-inline' }, h('label', {}, box, ` ${r.label}`)));
+    });
+  }
+
+  function addCard(title, text, { open = false } = {}) {
+    const card = h('details', { class: 'hub-card', ...(open ? { open: true } : {}) }, h('summary', {}, title), h('pre', { class: 'hub-pre' }, text || ''));
+    out.append(card); return card;
+  }
+
+  let budget = { used: 0, limit: 0, round: 0, maxRounds: 0, verdict: '' };
+  const budgetLine = () => { const line = teamBudgetLine({ ...budget, status: '' }); status.dataset.budget = line; return line; };
+
+  function onEvent(ev) {
+    if (ev.type === 'start') {
+      budget = { used: 0, limit: ev.max_calls || 0, round: 0, maxRounds: ev.max_revisions || 0, verdict: '' };
+      say(`Running ${ev.roles.length} roles…`);
+    } else if (ev.type === 'role_start') {
+      if (ev.used) budget.used = ev.used;
+      if (ev.limit) budget.limit = ev.limit;
+      if (ev.revision) budget.round = ev.revision;
+    } else if (ev.type === 'role_done') {
+      const title = ev.revision ? `${teamRoleLabel(ev.role)} · revision ${ev.revision}` : teamRoleLabel(ev.role);
+      addCard(title, ev.text, { open: true });
+    } else if (ev.type === 'revision') {
+      budget.round = ev.round || budget.round;
+      budget.maxRounds = ev.max_rounds || budget.maxRounds;
+      say(`Reviewer asked for changes — revision ${ev.round}/${ev.max_rounds}…`);
+    } else if (ev.type === 'budget') {
+      budget.used = ev.used || budget.used; budget.limit = ev.limit || budget.limit;
+      say(ev.message || 'Call cap reached.', 'warn');
+    } else if (ev.type === 'role_failed') say(ev.message, 'err');
+    else if (ev.type === 'done') {
+      budget.used = ev.calls || budget.used; budget.limit = ev.limit || budget.limit;
+      budget.round = ev.revisions || budget.round; budget.verdict = ev.verdict || '';
+      const card = addCard('Merged result', ev.merged, { open: true, cls: 'final' });
+      const copy = h('button', { class: 'hub-btn', type: 'button' }, 'Copy');
+      copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(ev.merged); copy.textContent = 'Copied'; } catch (_) { copy.textContent = 'Copy failed'; } });
+      card.append(copy);
+      say(`Done${ev.verdict ? ` · ${ev.verdict}` : ''}${ev.stopped === 'budget' ? ' (call cap)' : ''}.`, 'ok');
+    } else if (ev.type === 'error') say(ev.message, 'err');
+    if (ev.used || ev.limit) budgetLine();
+  }
+
+  async function run() {
+    if (abort) { abort.abort(); return; }
+    const q = task.value.trim();
+    if (!q) { say('Type a task first.', 'err'); return; }
+    const picked = roles.filter((r) => r.enabled).map((r) => r.key);
+    if (!picked.length) { say('Pick at least one role.', 'err'); return; }
+    out.textContent = ''; say('Running…');
+    abort = new AbortController(); runBtn.textContent = 'Stop';
+    try {
+      const res = await fetch('/api/team/run', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task: q, roles: picked }), signal: abort.signal });
+      if (!res.ok) { let d = null; try { d = await res.json(); } catch (_) { /* no body */ } throw new Error(typeof (d && d.detail) === 'string' ? d.detail : `HTTP ${res.status}`); }
+      const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const parsed = parseSseChunk(buf, dec.decode(value, { stream: true }));
+        buf = parsed.rest; parsed.events.forEach(onEvent);
+      }
+    } catch (err) { if (err.name === 'AbortError') say('Stopped.'); else say(err.message, 'err'); }
+    finally { abort = null; runBtn.textContent = 'Run team'; }
+  }
+
+  runBtn.addEventListener('click', run);
+  renderRoles();
+
+  const el = h('section', { class: 'hub-pane hidden', dataset: { pane: 'team' } },
+    h('div', { class: 'hub-note' }, 'The team runs architect → implementer → reviewer over one shared brief, with every artifact saved to memory. A REVISE verdict sends the work back to the implementer for up to two rounds; the run stops at its call cap and tells you why.'),
+    h('div', { class: 'hub-label' }, 'Roles'), rolesBox,
+    task, h('div', { class: 'hub-inline' }, runBtn), status, out);
+
+  return {
+    el,
+    onHide() { if (abort) abort.abort(); },
+    async onShow() {
+      try {
+        const d = await api('/api/team/roles');
+        if (Array.isArray(d.roles) && d.roles.length) {
+          roles = d.roles.map((r) => ({ key: r.key, label: r.label, enabled: true }));
+          renderRoles();
+        }
+      } catch (_) { /* roles are optional; defaults already shown */ }
+    },
+  };
+}
+
+// --------------------------------------------------------------------------- Hermes run pane (Track E4)
+function hermesPane() {
+  let abort = null;
+  let state = {};
+  const task = h('textarea', { class: 'hub-input', placeholder: 'What should the harness do? It can read, write and run commands in the workspace.', 'aria-label': 'Hermes task' });
+  const groupSel = h('select', { class: 'hub-select', 'aria-label': 'Model tier' },
+    h('option', { value: 'hermes-tier-c' }, 'Tier C — fast tools / JSON'),
+    h('option', { value: 'hermes-tier-a' }, 'Tier A — reasoning (slower)'),
+    h('option', { value: 'hermes-tier-b' }, 'Tier B — vision / documents'));
+  const stepsIn = h('input', { class: 'hub-input', type: 'number', min: '1', max: '40', value: '12', 'aria-label': 'Max steps', title: 'Model turns before it stops' });
+  const toolsIn = h('input', { class: 'hub-input', type: 'number', min: '1', max: '60', value: '20', 'aria-label': 'Max tool calls', title: 'Tool calls before it stops' });
+  const runBtn = h('button', { class: 'hub-btn primary', type: 'button' }, 'Run harness');
+  const status = h('div', { class: 'hub-status', role: 'status' });
+  const summary = h('div', { class: 'hub-note' });
+  const out = h('div', { class: 'hub-out' });
+  const say = (text, cls = '') => { status.textContent = text; status.className = `hub-status ${cls}`.trim(); };
+
+  function addRow(row) {
+    if (!row) return null;
+    const card = h('details', { class: 'hub-card', ...(row.kind === 'done' ? { open: true } : {}) },
+      h('summary', { class: row.cls ? `hub-${row.cls}` : '' }, row.label),
+      h('pre', { class: 'hub-pre' }, row.text || ''));
+    out.append(card);
+    out.scrollTop = out.scrollHeight;
+    return card;
+  }
+
+  function onEvent(ev) {
+    state = hermesRunState(state, ev);
+    summary.textContent = hermesBudgetText(state);
+    const row = hermesStepRow(ev);
+    if (row) addRow(row);
+    if (ev.type === 'start') say('Running…');
+    else if (ev.type === 'done') say('Done.', 'ok');
+    else if (ev.type === 'error') say(ev.message || 'Stopped.', 'err');
+    else if (ev.type === 'tool') say(`${ev.name} ${ev.ok ? 'ok' : 'failed'}`, ev.ok ? '' : 'err');
+  }
+
+  async function run() {
+    if (abort) { abort.abort(); return; }
+    const q = task.value.trim();
+    if (!q) { say('Describe the task first.', 'err'); return; }
+    out.textContent = ''; state = {}; summary.textContent = '';
+    say('Starting…');
+    abort = new AbortController(); runBtn.textContent = 'Stop';
+    try {
+      const res = await fetch('/api/hermes/run', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ task: q, group: groupSel.value, max_steps: Number(stepsIn.value) || 12, max_tool_calls: Number(toolsIn.value) || 20 }),
+        signal: abort.signal,
+      });
+      if (!res.ok) {
+        let d = null; try { d = await res.json(); } catch (_) { /* no body */ }
+        throw new Error(typeof (d && d.detail) === 'string' ? d.detail : `HTTP ${res.status}`);
+      }
+      const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const parsed = parseSseChunk(buf, dec.decode(value, { stream: true }));
+        buf = parsed.rest; parsed.events.forEach((ev) => { if (ev.type !== '__done__') onEvent(ev); });
+      }
+    } catch (err) { if (err.name === 'AbortError') say('Stopped.'); else say(err.message, 'err'); }
+    finally { abort = null; runBtn.textContent = 'Run harness'; }
+  }
+
+  runBtn.addEventListener('click', run);
+
+  const el = h('section', { class: 'hub-pane hidden', dataset: { pane: 'hermes' } },
+    h('div', { class: 'hub-note' }, 'The harness runs a ReAct loop in the workspace: it reads, writes and runs commands, one tool call per turn, paced so it cannot trigger provider rate limits. Every step is logged below.'),
+    summary,
+    h('div', { class: 'hub-label' }, 'Task'), task,
+    h('div', { class: 'hub-inline' }, groupSel,
+      h('label', { title: 'Model turns before it stops' }, 'Steps ', stepsIn),
+      h('label', { title: 'Tool calls before it stops' }, 'Tools ', toolsIn)),
+    h('div', { class: 'hub-inline' }, runBtn), status, out);
+
+  return {
+    el,
+    onHide() { if (abort) abort.abort(); },
+    async onShow() {
+      try {
+        const d = await api('/api/hermes/status');
+        const line = hermesStatusText(d);
+        if (line) summary.textContent = line;
+        if (d && d.degraded) say('litellm is not installed — running on the llm_core fallback (slower, no tiers).', 'err');
+      } catch (err) { say(err.message, 'err'); }
+    },
+  };
+}
+
 // --------------------------------------------------------------------------- hub shell
 let hub = null;
 function ensureHub() {
   if (hub) return hub;
   injectCss();
-  const panes = { connect: connectPane(), auto: autoPane(), council: councilPane() };
-  const titles = { connect: 'Connect', auto: 'Auto pool', council: 'Council' };
+  const panes = { connect: connectPane(), auto: autoPane(), council: councilPane(), team: teamPane(), hermes: hermesPane() };
+  const titles = { connect: 'Connect', auto: 'Auto pool', council: 'Council', team: 'Team', hermes: 'Hermes' };
   const btns = {};
   const root = h('div', { id: 'hub-modal', class: 'modal hidden' });
   const close = () => {
@@ -948,7 +1368,7 @@ function ensureHub() {
   }
   for (const id of Object.keys(panes)) btns[id] = h('button', { class: 'hub-tab', type: 'button', role: 'tab', dataset: { tab: id }, onclick: () => show(id) }, titles[id]);
   root.append(h('div', { class: 'modal-content hub-content', role: 'dialog', 'aria-label': 'Providers, Auto and Council', style: 'background:var(--bg)' },
-    h('div', { class: 'modal-header' }, h('h4', {}, 'Providers · Auto · Council'), h('button', { class: 'close-btn', type: 'button', 'aria-label': 'Close', onclick: close }, '✖')),
+    h('div', { class: 'modal-header' }, h('h4', {}, 'Providers · Auto · Council · Team · Hermes'), h('button', { class: 'close-btn', type: 'button', 'aria-label': 'Close', onclick: close }, '✖')),
     h('div', { class: 'hub-tabs', role: 'tablist' }, Object.values(btns)),
     h('div', { class: 'modal-body hub-body' }, Object.values(panes).map((p) => p.el))));
   root.addEventListener('click', (e) => { if (e.target === root) close(); });
@@ -977,8 +1397,12 @@ function mountPickerControls() {
   poolBtn.addEventListener('click', (e) => { e.stopPropagation(); ensureHub().open('auto'); });
   const councilBtn = h('button', { type: 'button', class: 'hub-btn', title: 'Open the council' }, 'Council');
   councilBtn.addEventListener('click', (e) => { e.stopPropagation(); ensureHub().open('council'); });
+  const teamBtn = h('button', { type: 'button', class: 'hub-btn', title: 'Open the agent team' }, 'Team');
+  teamBtn.addEventListener('click', (e) => { e.stopPropagation(); ensureHub().open('team'); });
+  const hermesBtn = h('button', { type: 'button', class: 'hub-btn', title: 'Open the Hermes harness (paced tool loop)' }, 'Hermes');
+  hermesBtn.addEventListener('click', (e) => { e.stopPropagation(); ensureHub().open('hermes'); });
   const row = h('div', { class: 'hub-inline', style: 'padding:6px 10px;border-bottom:1px solid var(--border);font-size:.85em', dataset: { hubMounted: '1' } },
-    h('label', { title: 'Let the router pick a model for each message' }, enabled, ' Auto'), h('label', { title: 'Offline models only' }, keep, ' Keep local'), poolBtn, councilBtn);
+    h('label', { title: 'Let the router pick a model for each message' }, enabled, ' Auto'), h('label', { title: 'Offline models only' }, keep, ' Keep local'), poolBtn, councilBtn, teamBtn, hermesBtn);
   if (list) list.insertAdjacentElement('beforebegin', row); else menu.append(row);
 }
 

@@ -21,8 +21,8 @@ Chat calls go to one of these gateways (same origin):
 
 * ``/gateway/openai/v1``            OpenAI-compatible chat completions
 * ``/gateway/anthropic/v1``         Anthropic-compatible messages
-* ``/gateway/google-ai-studio/v1beta`` Gemini native (not implemented in Odysseus yet)
-* ``/gateway/openai-responses/v1``  OpenAI Responses (not implemented in Odysseus yet)
+* ``/gateway/google-ai-studio/v1beta`` Gemini native (hidden per WORKLIST D2 until D1)
+* ``/gateway/openai-responses/v1``  OpenAI Responses (hidden per WORKLIST D2 until D1)
 
 The module is deliberately stdlib + httpx only. Database helpers import
 ``core.database`` lazily so the pure HTTP/parsing layer stays unit-testable
@@ -215,7 +215,9 @@ def mask_key(license_key: str) -> str:
     key = normalize_key(license_key)
     if not key:
         return ""
-    if len(key) <= 8:
+    if len(key) <= 12:
+        # Short license keys: never echo the tail — first 2 chars only,
+        # the rest padded. (Previously revealed first-2 + last-(n-2).)
         return key[:2] + "*" * max(0, len(key) - 2)
     return f"{key[:4]}…{key[-4:]}"
 

@@ -7,7 +7,10 @@ audit**. Tasks are sized for one sitting each: S ≈ under an hour, M ≈ half a
 **Merge state:** everything below marked `[x]` is on PR **#19**
 (`arena/d5cf1ff7-odysseus-fork-but-api-dev` → `main`), verified by a full-suite run and
 `upstream_sync.py --check-only` 27/27. Merge it with a **merge commit** — it carries the upstream
-merge commits that link the fork's history. Track A has not been started.
+merge commits that link the fork's history. Track A (A1–A6) + Hermes harness shipped on
+`arena/11068fbe-odysseus-fork-but-api-dev` (upstream sync @ `57c3bcea`, 278 commits; PR **#27**).
+The litellm pin question is resolved in `docs/LITELLM_PIN_RESEARCH.md` (shipped floor
+`>=1.100.4`; `1.82.9` is not installable and admits 20 advisories).
 
 ## Decisions this worklist implements (from the Q&A)
 
@@ -22,50 +25,50 @@ merge commits that link the fork's history. Track A has not been started.
 ## Track A — In-app agent team (ChatDev-inspired, minimalist first)
 
 **A1 — Role catalogue** · S · `src/agent_team.py`
-- [ ] Define `Role` (key, label, system prompt, expected artifact, can_hand_off) and the three default roles: architect (plan), implementer (change), reviewer (verdict).
-- [ ] Prompts must ask for a short, structured artifact (goal / steps / risks), not free prose, so the next role can consume it.
-- [ ] Tests: every role has a non-empty prompt, unique key, and the catalogue is JSON-serialisable for the UI.
+- [x] Define `Role` (key, label, system prompt, expected artifact, can_hand_off) and the three default roles: architect (plan), implementer (change), reviewer (verdict).
+- [x] Prompts must ask for a short, structured artifact (goal / steps / risks), not free prose, so the next role can consume it.
+- [x] Tests: every role has a non-empty prompt, unique key, and the catalogue is JSON-serialisable for the UI.
 
 **A2 — Sequential runner over one shared brief** · M · `src/agent_team.py`
-- [ ] `run_team(task, roles, call)` async generator: `role_start` → `role_done` per role, then `done` with the merged result.
-- [ ] Each role receives: the task, the accumulated brief (prior artifacts, truncated deterministically), and its own instructions. No role sees another role's hidden reasoning.
-- [ ] LLM call injected; default is `src.task_endpoint.task_llm_call_async` so the key pool and existing fallback chain protect the team automatically.
-- [ ] Failure of one role stops the run with a `role_failed` event that carries the role key and a safe message (never the key or raw upstream body).
-- [ ] Tests with a fake `call`: ordering, brief accumulation, truncation, failure path.
+- [x] `run_team(task, roles, call)` async generator: `role_start` → `role_done` per role, then `done` with the merged result.
+- [x] Each role receives: the task, the accumulated brief (prior artifacts, truncated deterministically), and its own instructions. No role sees another role's hidden reasoning.
+- [x] LLM call injected; default is `src.task_endpoint.task_llm_call_async` so the key pool and existing fallback chain protect the team automatically.
+- [x] Failure of one role stops the run with a `role_failed` event that carries the role key and a safe message (never the key or raw upstream body).
+- [x] Tests with a fake `call`: ordering, brief accumulation, truncation, failure path.
 
 **A3 — Shared memory on the existing RAG store** · M · `src/agent_team.py`
-- [ ] After each role, persist the artifact through the existing memory path (`MemoryVectorStore.add`, id `team:<run_id>:<role>`), and retrieve the top-k prior team notes for the next role as extra context.
-- [ ] Must degrade to "brief only" when the vector store is unhealthy (the sandbox has no ChromaDB) and must never block or fail a run because memory is down.
-- [ ] Tests: fake store records ids; unhealthy store → run still completes; retrieval failure is swallowed and logged once.
+- [x] After each role, persist the artifact through the existing memory path (`MemoryVectorStore.add`, id `team:<run_id>:<role>`), and retrieve the top-k prior team notes for the next role as extra context.
+- [x] Must degrade to "brief only" when the vector store is unhealthy (the sandbox has no ChromaDB) and must never block or fail a run because memory is down.
+- [x] Tests: fake store records ids; unhealthy store → run still completes; retrieval failure is swallowed and logged once.
 
 **A4 — Persist runs** · S · `core/database.py` + `routes/team_routes.py`
-- [ ] `AgentTeamRun` (id, owner, task, status, merged result, created/updated) and `AgentTeamStep` (run_id, role, output, error, tokens) tables, created by `create_all`.
-- [ ] Owner scoping like every other owned row; admin sees all.
-- [ ] Tests: create/finish/fail a run, list by owner, ciphertext-free listing.
+- [x] `AgentTeamRun` (id, owner, task, status, merged result, created/updated) and `AgentTeamStep` (run_id, role, output, error, tokens) tables, created by `create_all`.
+- [x] Owner scoping like every other owned row; admin sees all.
+- [x] Tests: create/finish/fail a run, list by owner, ciphertext-free listing.
 
 **A5 — API** · M · `routes/team_routes.py`
-- [ ] `POST /api/team/run` — SSE stream of the events above (`text/event-stream`), admin-gated, owner taken from the session (never the body).
-- [ ] `GET /api/team/runs` and `GET /api/team/runs/{id}` — history for the UI.
-- [ ] `GET /api/team/roles` — catalogue for the UI.
-- [ ] Tests: role ordering in the stream, 401/403 paths, owner isolation, run persisted after the stream ends.
+- [x] `POST /api/team/run` — SSE stream of the events above (`text/event-stream`), admin-gated, owner taken from the session (never the body).
+- [x] `GET /api/team/runs` and `GET /api/team/runs/{id}` — history for the UI.
+- [x] `GET /api/team/roles` — catalogue for the UI.
+- [x] Tests: role ordering in the stream, 401/403 paths, owner isolation, run persisted after the stream ends.
 
 **A6 — UI tab** · M · `static/js/providerHub.js`
-- [ ] "Team" tab: task box, role checkboxes (default all three), live per-role output, merged result, "copy result" and "send to chat".
-- [ ] Reuse `h()`/`api()`/`parseSseChunk()` — no innerHTML.
-- [ ] Node test for the pure helpers (role list → labels, event → display state).
+- [x] "Team" tab: task box, role checkboxes (default all three), live per-role output, merged result, "copy result" and "send to chat".
+- [x] Reuse `h()`/`api()`/`parseSseChunk()` — no innerHTML.
+- [x] Node test for the pure helpers (role list → labels, event → display state).
 
 **A7 — Reviewer loop (ChatDev chat chain)** · M
-- [ ] Reviewer can answer `REVISE` with concrete issues; those go back to the implementer for up to 2 extra rounds, then the run ends with the reviewer's summary.
-- [ ] Cap the total LLM calls per run and surface the cap in the UI.
-- [ ] Tests: one revision round, cap reached, reviewer approves first time.
+- [x] Reviewer can answer `REVISE` with concrete issues; those go back to the implementer for up to 2 extra rounds, then the run ends with the reviewer's summary.
+- [x] Cap the total LLM calls per run and surface the cap in the UI.
+- [x] Tests: one revision round, cap reached, reviewer approves first time.
 
 **A8 — Parallel roles** · S
-- [ ] Roles marked `parallel_safe` (e.g. two independent reviewers) run concurrently with `asyncio.gather`, results merged in declaration order.
-- [ ] Tests: concurrency is observable (both started before either finished) and ordering is stable.
+- [x] Roles marked `parallel_safe` (e.g. two independent reviewers) run concurrently with `asyncio.gather`, results merged in declaration order.
+- [x] Tests: concurrency is observable (both started before either finished) and ordering is stable.
 
 **A9 — Docs** · S
-- [ ] `docs/AGENT_TEAM.md`: what the team is, role contracts, where memory goes, failure behaviour, cost per run, how to test.
-- [ ] Link it from `README.md` and `website/providers-auto-council.md` (Pages links must stay inside `website/`).
+- [x] `docs/AGENT_TEAM.md`: what the team is, role contracts, where memory goes, failure behaviour, cost per run, how to test.
+- [x] Link it from `README.md` and `website/providers-auto-council.md` (Pages links must stay inside `website/`).
 
 ---
 
@@ -77,43 +80,43 @@ merge commits that link the fork's history. Track A has not been started.
 **B2 — Seamless mid-answer continuation** · done (`3e2405f4`) · `src/llm_core.py`
 - [x] Pre-first-token failure restarts on the next key; mid-answer failure resumes from the partial text; tool-call streams are never spliced; capped at 3 continuations.
 
-**B3 — Providers that reject a prefilled assistant turn** · S
-- [ ] Detect the 4xx that follows a continuation attempt (no tokens emitted, message matches "assistant"/"prefill"/"last message"), remember it per endpoint (`supports_assistant_prefill` in the pool cache or a small prefs key), and answer 400-class errors with the original failure instead of a confusing one.
-- [ ] Tests: continuation rejected → original error surfaces once, endpoint marked, next run restarts cleanly instead of trying to continue.
+**B3 — Providers that reject a prefilled assistant turn** · S — done
+- [x] Detect the 4xx that follows a continuation attempt (no tokens emitted, message matches "assistant"/"prefill"/"last message"), remember it per endpoint (`supports_assistant_prefill` in the pool cache), and answer 400-class errors with the original failure instead of a confusing one. (`stream_llm` tracks the in-flight continuation: a prefill-shaped 4xx before any token marks the endpoint via `key_pool.mark_prefill_unsupported`, stops burning continuations, and re-emits the original error chunk verbatim. Later requests skip continuation entirely — the failure surfaces on the spot.)
+- [x] Tests: continuation rejected → original error surfaces once, endpoint marked, next run restarts cleanly instead of trying to continue. (`tests/test_llm_core_prefill_fallback.py`)
 
-**B4 — Optional adaptive buffer (the "middle option")** · S
-- [ ] Opt-in per endpoint: when prefill is unsupported (B3) hold the first N tokens (default 0 = off) before flushing, so a failure can restart invisibly.
-- [ ] Must never change latency for endpoints that support prefill.
-- [ ] Tests: buffered path emits in order, flush on completion, no duplication after a restart.
+**B4 — Optional adaptive buffer (the "middle option")** · S — done
+- [x] Opt-in per endpoint: when prefill is unsupported (B3) hold the first N tokens (default 0 = off) before flushing, so a failure can restart invisibly. (`key_pool.set_prefill_buffer_tokens(url, N)`; while buffering, held chunks are dropped on a key-scoped failure and the request restarts from scratch on the next key — the user never saw them. Held chunks flush in order at the threshold, on completion, and ahead of a terminal error.)
+- [x] Must never change latency for endpoints that support prefill. (Buffering only engages when the endpoint is known to refuse prefill; a gated-stream test proves chunks still pass through immediately for supported endpoints. UI affordance for the opt-in is a follow-up — the pool card has no such control yet.)
+- [x] Tests: buffered path emits in order, flush on completion, no duplication after a restart. (`tests/test_llm_core_prefill_fallback.py`)
 
-**B5 — Continuation visibility** · S (optional)
-- [ ] Emit a lightweight `data: {"type": "resumed"}` event and show a subtle "continued on another key" marker in the message meta, so the user can see rotation happened without it interrupting the text.
+**B5 — Continuation visibility** · S (optional) — done
+- [x] Emit a lightweight `data: {"type": "resumed"}` event and show a subtle "continued on another key" marker in the message meta, so the user can see rotation happened without it interrupting the text. (`stream_llm` emits `{"type": "resumed", "continued": bool}` once after any rotation — provider-error resume/restart or pace-cap; both chat stream consumers append a subtle role-line marker that survives label rewrites. SW precache stamps bumped accordingly.)
 
-**B6 — Which key served the turn** · S (optional)
-- [ ] Include the masked key id in the existing usage event so the pool card and the message meta agree.
+**B6 — Which key served the turn** · S (optional) — done
+- [x] Include the masked key id in the existing usage event so the pool card and the message meta agree. (`_annotate_usage_key` adds `key_masked` via `key_pool.mask_key` to all four stream usage yields when the request carried a credential; absent otherwise. Display in message meta is a frontend follow-up.)
 
-**B7 — Rotate in the sync `llm_call`** · S
-- [ ] The sync path (`llm_call`, `llm_call_with_fallback`) has no pool hook: a scheduled job that uses it still dies on a 429. Either route it through `llm_call_async` or wrap it in the same retry loop.
-- [ ] Tests mirroring the async ones.
+**B7 — Rotate in the sync `llm_call`** · S — done
+- [x] The sync path (`llm_call`, `llm_call_with_fallback`) has no pool hook: a scheduled job that uses it still dies on a 429. Either route it through `llm_call_async` or wrap it in the same retry loop. (Done: wrapped in the same retry/rotation loop — routing through async would have broken the sync tests' `httpx.post` stubbing and the 502 exception contract, both preserved. Host-dead marking and pacing remain async-only.)
+- [x] Tests mirroring the async ones. (`tests/test_llm_core_sync_rotation.py`)
 
-**B8 — `200 + {"error": ...}` responses** · S (accounting fixed, rotation pending)
+**B8 — `200 + {"error": ...}` responses** · S (accounting fixed, rotation pending) — done
 - [x] Accounting: the key is no longer marked successful when the body carries an error (`_note_key_failure`).
-- [ ] Rotation: treat that case as key-scoped too, instead of raising straight away.
+- [x] Rotation: treat that case as key-scoped too, instead of raising straight away. (Non-stream `llm_call_async` now attempts rotation with the derived provider status + error text before raising; DeepSeek-style `insufficient_balance` maps to 402 in `_provider_stream_error_status` and joins `_QUOTA_MARKERS`, so stream rotation engages for balance errors too. Plain validation errors still raise immediately, unrotated.)
 
-**B9 — Pool for Chatbox AI endpoints** · S
-- [ ] `ChatboxAILicense` keeps **one active row per owner**, so a pooled second license loses its `Instance-Id` (`instance_id_for_key` filters `is_active`). Either allow several active licenses (one per endpoint key) or hide the pool card for Chatbox endpoints until that lands. Today the card lets you add a key that will rotate *without* its seat header.
+**B9 — Pool for Chatbox AI endpoints** · S — interim done
+- [x] `ChatboxAILicense` keeps **one active row per owner**, so a pooled second license loses its `Instance-Id` (`instance_id_for_key` filters `is_active`). Either allow several active licenses (one per endpoint key) or hide the pool card for Chatbox endpoints until that lands. Today the card lets you add a key that will rotate *without* its seat header. (Interim landed: pool card hides Chatbox endpoints (`isChatboxEndpointUrl`) and `POST /api/providers/keys` rejects them with a 400 naming the Instance-Id requirement — deeper than the stale `is_active` filter: pool rows are `ProviderKey`s with no license row/binding at all. Follow-up for full support: bind an instance at pool-add time (activation flow per pooled key) and let `instance_id_for_key` resolve inactive-but-bound rows; needs a real Chatbox license to verify seat behavior, so it stays a designed follow-up, not a guess.)
 
 **B10 — Pool UI never exercised in a browser** · S
 - [ ] No Playwright in the sandbox: the card's add/remove/reset flow is only unit-tested (`poolKeyLabel`). Run it once against a real server with two keys of the same provider, then note the result here.
 
-**B11 — Priority is stored but not editable** · S
-- [ ] `describe_pool()` exposes `priority` and `POST /api/providers/keys` accepts it, but the card has no control. Add a number input, or drop the field from the response so the API does not promise what the UI cannot set.
+**B11 — Priority is stored but not editable** · S — done
+- [x] `describe_pool()` exposes `priority` and `POST /api/providers/keys` accepts it, but the card has no control. Add a number input, or drop the field from the response so the API does not promise what the UI cannot set. (Done: priority number input on the add form, per-row priority editor backed by `PATCH /api/providers/keys/{id}` `{priority}` via `key_pool.set_priority`; toggle payloads unchanged.)
 
 **B13 — Two order-dependent provider tests** · S
 - [ ] `tests/test_provider_and_auto_routes.py::test_local_provider_goes_through_the_docker_loopback_rewrite` and `…custom_loopback_url_uses_docker_host_rewrite_too` fail only in a full-suite run (they pass alone). `tests/test_helpers_import_state.py` swaps `sys.modules["routes.model_routes"]`, and `routes/provider_routes.py` re-imports the helper at call time, so the monkeypatch lands on a module the handler no longer uses. Pre-existing (present in the base-commit baseline, not introduced by the pool); fix by patching through `sys.modules` or by importing the helper once at module scope.
 
-**B12 — Rotation lookup cost** · S (optional)
-- [ ] `endpoint_for_key()` decrypts every `ModelEndpoint` row until it finds a match. Fine on failure paths, wasteful with many endpoints: add a fingerprint index or cache the mapping.
+**B12 — Rotation lookup cost** · S (optional) — done
+- [x] `endpoint_for_key()` decrypts every `ModelEndpoint` row until it finds a match. Fine on failure paths, wasteful with many endpoints: add a fingerprint index or cache the mapping. (Done: ciphertext-keyed fingerprint cache in `key_pool` — raw ciphertext scan, decrypt only new/changed rows, prune deleted endpoints, plain ORM-loop fallback for stubbed sessions; `key_pool.reset()` clears it.)
 
 **B14 — A test that boots the whole app poisoned a later test in the same shard** · S
 - [x] CI's pytest shard 3 was red on every run of this branch while shards 1/2/4 passed, and the failure
@@ -127,9 +130,12 @@ merge commits that link the fork's history. Track A has not been started.
   never reproduced on `main` only because `tests/_shards.py` packs by file set: this branch's new
   Chatbox/key-pool test files shifted the polluter in front of the victim. The version test now calls
   `TestClient(app)` without entering the lifespan — the route is auth-exempt and needs none of it.
-- [ ] Still open: nothing stops the next app-boot test from leaking the same globals. A shared fixture
-  that snapshots and restores process state (or a subprocess rule for app-boot tests) would make shard
-  order irrelevant.
+- [x] A shared fixture now snapshots and restores `core.middleware` identity + `INTERNAL_TOOL_TOKEN`
+  per test (`_no_leaked_middleware_token` in `tests/conftest.py`), alongside the existing
+  effects-store/app-key/module-stub guards. A test that re-imports `core.middleware` (re-rolling the
+  process-random token) can no longer desync `require_admin` from `_internal_headers` for later tests
+  in the shard (`test_s1_hwfit_sealed_contract` 403 in shard 1); the poisoner test itself now wraps its
+  re-import in `preserve_import_state`.
 
 ---
 
@@ -164,7 +170,7 @@ What was actually re-verified rather than assumed:
 | Anthropic (Claude) deltas can be continued mid-answer | read the `content_block_delta` branch: it emits `data: {"delta": text}`, the same shape `_stream_delta_text` parses | OK — continuation works for Claude models, not only OpenAI ones |
 | Agent mode inherits key rotation | `agent_loop` uses `stream_llm_with_fallback` → `_stream_candidate_with_context_recovery` → `stream_llm` | OK — rotation applies to agent turns too |
 | Non-streaming callers rotate | **was untested**; added two tests with a fake transport (429 then 200 → second key used; no second key → 429 still raised) | Fixed (`test_key_pool.py`) |
-| A key that returns `200 + {"error": ...}` is not recorded as healthy | **was wrong**: `_note_key_success` ran before the error check. Moved after it, added `_note_key_failure` | Fixed; rotation for that case still open (B8) |
+| A key that returns `200 + {"error": ...}` is not recorded as healthy | **was wrong**: `_note_key_success` ran before the error check. Moved after it, added `_note_key_failure` | Fixed; rotation landed with B8 |
 | No raw key is logged by the pool | grepped every `logger.*` in `key_pool.py` — fingerprints (`[:8]`) and masks only | OK |
 | Every new route is admin-gated | enumerated all `@router.*` in `provider_routes.py` and matched `require_admin(request)` | OK — 6/6 |
 | Pooled keys are encrypted at rest | existing test reads raw SQL and asserts an `enc:` prefix | OK |
@@ -176,10 +182,11 @@ What was actually re-verified rather than assumed:
 | The service-worker cache bump keeps upstream's editor suites green | **was wrong**: the previous sync appended `-providerhub`, but upstream asserts `re.fullmatch(r'odysseus-v\d+-pr40-editor-precache')` → 43 failures. Now `odysseus-v1116-pr40-editor-precache`, and the manifest rule says to increment the number | Fixed (`3029c8ce`) |
 | Full suite vs pristine upstream | ran both trees in full and diffed the failure lists | **only** the 2 known order-dependent `test_provider_and_auto_routes` cases differ (they pass in isolation); everything else also fails on upstream `ef3467e8` in this sandbox |
 | CI shard 3 red while 1/2/4 passed | could not read the Actions log from the sandbox; re-ran the shard with a temporary annotation step and got the test id — an upstream test booted the app lifespan and poisoned the next agent-loop test in the same shard | Fixed (B14) |
-| DeepSeek/other `data: {"error": ...}` 200-shaped streams rotate | only the HTTP-status path is handled | Open — B8 |
+| DeepSeek/other `data: {"error": ...}` 200-shaped streams rotate | inner branches emit derived-status error events; balance errors now classify to 402 so outer rotation engages (B8) | Fixed (B8) |
 
-Not done, and not hidden: Track A (agent team) has not been started; B3/B4/B5, B7–B12,
-C3 (ongoing) and D1–D3 are open. Everything else from this session is committed, pushed and covered by the checks above.
+Not done, and not hidden: B10 (needs a browser), C3 (ongoing), D1/D3 (need a live license),
+and the E1/E2/E4/E7 tails. Tracks A and B are otherwise done. Everything else from this
+session is committed, pushed and covered by the checks above.
 
 ## How to verify each task
 
@@ -204,42 +211,50 @@ A task is done when its tests pass, `upstream_sync.py --check-only` still says
 
 # Security audit (carried over)
 
-**Status:** Security findings are pending user approval; no security remediation has started. Two
-unrelated deprecation warnings were cleaned up separately.
+**Status:** User approved the audit (2026-12-24); remediation is landing on the combined PR #31
+branch (the sandbox Priority 3 item remains a separate design decision). Landed in the first
+security batch: A-1 remainder (`.env`/data-dir permissions), A-2 scoped mitigation (resume
+revalidation; transport pinning still open), A-3 bootstrap gate. A-4 was verified already
+fail-closed upstream — no change needed. Also fixed in the same batch (found during the audit
+re-check): Hermes PII scrubber now recurses into nested message structures and covers
+PEM/JWT/Bearer/credential-URL secrets (plus a phone-pattern index bug the new patterns exposed);
+`mask_key` in the key pool and Chatbox AI no longer exposes most of short (≤12-char) credentials;
+`key_pool.add_key` row ids are endpoint-scoped so one credential can be pooled on two endpoints
+without a primary-key collision. Two unrelated deprecation warnings were cleaned up separately.
 
 ## Priority 0 — Obtain approval
 
-- [ ] Confirm which audit findings should be fixed and whether the agent shell/filesystem sandbox risk is in scope.
-- [ ] Do the remediation on a branch cut from the current `main` (the old `arena/01a10a87-…` branch was merged long ago).
+- [x] Confirm which audit findings should be fixed and whether the agent shell/filesystem sandbox risk is in scope. (Approved 2026-12-24; sandbox = Priority 3, separate design.)
+- [x] Do the remediation on a branch cut from the current `main` (the old `arena/01a10a87-…` branch was merged long ago). (Done on the combined PR #31 branch instead, per the combine-everything direction.)
 
 ## Priority 1 — Protect auth and session persistence (A-1, High)
 
-- [ ] Add a secure atomic-write path for secret-bearing JSON files that creates temp files with owner-only permissions before writing/renaming.
-- [ ] Re-lock existing `auth.json` and `sessions.json` files on startup; handle failure explicitly and preserve Windows ACL behavior.
-- [ ] Restrict the data directory where compatible, including Docker bind-mount behavior and ownership.
-- [ ] Create `.env` with owner-only permissions rather than inheriting the example file's mode.
-- [ ] Consider hashing persisted session tokens and add POSIX permission tests for newly created and pre-existing files.
+- [x] Add a secure atomic-write path for secret-bearing JSON files that creates temp files with owner-only permissions before writing/renaming. (Already upstream: `core/atomic_io.py` `mode=` via `O_EXCL|O_NOFOLLOW` + `fchmod`; auth/sessions/MCP credentials use `0o600` with symlink rejection — verified 2026-12-24.)
+- [x] Re-lock existing `auth.json` and `sessions.json` files on startup; handle failure explicitly and preserve Windows ACL behavior. (Already upstream: `safe_chmod` re-lock path; DB and `.app_key` also `0o600`.)
+- [x] Restrict the data directory where compatible, including Docker bind-mount behavior and ownership. (`setup.py` now creates data dirs `0750`; existing directories and Docker volume ownership intentionally untouched.)
+- [x] Create `.env` with owner-only permissions rather than inheriting the example file's mode. (`setup.py` uses `copyfile` + `0o600`, and tightens a pre-existing loose `.env`; regression tests in `tests/test_setup_env_permissions.py`.)
+- [ ] Consider hashing persisted session tokens and add POSIX permission tests for newly created and pre-existing files. (Permission tests added for `.env`; token hashing still open.)
 - [x] Baseline auth/session and atomic-I/O tests run (81 focused tests passed without warnings); rerun after an approved fix.
 
 ## Priority 1 — Close token-chat DNS rebinding (A-2, High)
 
-- [ ] Design an outbound transport that pins each connection to a validated public IP while preserving Host/SNI.
-- [ ] Apply it to `/api/v1/chat` initial calls and resumed sessions; ensure redirects cannot bypass validation.
-- [ ] Add deterministic regression tests for DNS changing between validation and connection, including a resumed session.
-- [ ] Update the relevant `THREAT_MODEL.md` entry to describe the residual behavior accurately.
+- [ ] Design an outbound transport that pins each connection to a validated public IP while preserving Host/SNI. (Webhook *delivery* already pinned upstream via `_PinnedAsyncTransport`; the shared `llm_call_async` caller is not — remaining work.)
+- [x] Apply it to `/api/v1/chat` initial calls and resumed sessions; ensure redirects cannot bypass validation. (Scoped mitigation landed: direct `base_url` validated at creation as before; direct/legacy sessions now **re-validate on resume**; configured-endpoint sessions are stamped `endpoint_id` and trusted, LAN included. Within-request validate→connect TOCTOU remains — see `THREAT_MODEL.md`.)
+- [x] Add deterministic regression tests for DNS changing between validation and connection, including a resumed session. (Resume revalidation covered in `tests/test_api_chat_security.py`: rebound refused, still-public allowed, stamped endpoint trusted; connect-time pinning tests still open with the transport work.)
+- [x] Update the relevant `THREAT_MODEL.md` entry to describe the residual behavior accurately.
 - [x] Baseline API-chat and security-area tests run (832 security-area tests passed without warnings); add direct DNS-rebinding regressions and rerun after an approved fix.
 
 ## Priority 1 — Secure bootstrap (A-3, conditional High)
 
-- [ ] Restrict `/api/auth/setup` to trusted loopback access or a strong, one-time bootstrap secret.
-- [ ] Decide whether startup should fail when auth is enabled but bootstrap/setup fails.
-- [ ] Add tests for remote first-run rejection, valid local bootstrap, and concurrency/one-time behavior.
+- [x] Restrict `/api/auth/setup` to trusted loopback access or a strong, one-time bootstrap secret. (Gate `_setup_permitted`: direct loopback via `is_direct_loopback_request`, or `X-Setup-Token` matching host-provisioned `ODYSSEUS_SETUP_TOKEN`, or explicit `ODYSSEUS_ALLOW_REMOTE_SETUP=1` opt-in; checked after `is_configured` + rate limiter.)
+- [ ] Decide whether startup should fail when auth is enabled but bootstrap/setup fails. (Still open — separate decision, not in this batch.)
+- [x] Add tests for remote first-run rejection, valid local bootstrap, and concurrency/one-time behavior. (`tests/test_auth_setup_gate.py`; one-time behavior remains the existing `is_configured` + rate-limiter checks.)
 - [x] Baseline auth-policy and root-path middleware tests run (included in the 81 focused tests); add remote-bootstrap coverage and rerun after an approved fix.
 
 ## Priority 2 — Fail closed on invalid privilege data (A-4, Medium)
 
-- [ ] Change `require_privilege()` to deny when the privilege record is malformed or lookup fails.
-- [ ] Update the existing fail-open regression test and add tests for lookup exceptions and malformed stored maps.
+- [x] Change `require_privilege()` to deny when the privilege record is malformed or lookup fails. (Verified already fail-closed upstream: with auth enabled, lookup failure/missing manager → 503; non-dict privilege data denies — `src/auth_helpers.py`. No change needed.)
+- [x] Update the existing fail-open regression test and add tests for lookup exceptions and malformed stored maps. (Existing suites pass against the fail-closed behavior; no fail-open test remains to update.)
 - [x] Baseline privilege/auth security tests run (included in the focused and security-area suites); add fail-closed assertions and rerun after an approved fix.
 
 ## Priority 3 — Validate and document residual risk
@@ -253,5 +268,66 @@ unrelated deprecation warnings were cleaned up separately.
 - [x] Ran focused audit tests: 81 passed, no warnings.
 - [x] Ran security area: 832 passed, 5,124 deselected, no warnings.
 - [x] Replaced deprecated SQLAlchemy and Pydantic APIs responsible for the two warnings; confirmed they are gone in the security-area run.
-- [ ] After approved security changes, rerun focused tests, related security suites, then the broader suite as practical.
+- [x] After approved security changes, rerun focused tests, related security suites, then the broader suite as practical. (First batch, local sandbox venv: touched-area combo 407 passed incl. B13 suites; auth policy/username/gate 43 passed; finding_b 24/25 with the 1 failure being the sandbox Python 3.11.2 < 3.11.5 import gate in `app.py`, pre-existing. Full-shard CI on PR #31 remains the real gate.)
 - [x] Recorded the validation commands/results in `audit.md`; baseline passes do not prove the audit findings are fixed.
+
+---
+
+## Track E — Orchestrator hardening (researched 2026-12-14)
+
+Context: `docs/LITELLM_PIN_RESEARCH.md` (pin decision) and `docs/REFERENCE_PROJECTS.md`
+(what was taken from the six linked repos). These are the gaps the research found; each is
+sized for one sitting.
+
+**E1 — Stop duplicating LiteLLM's limit handling; keep only what it cannot do** · M · `src/hermes_models.py`, `src/hermes_router.py`
+- [x] Native limits that are currently *not* used: add `rpd` (50/1,000) + `daily_reset_time: "00:00"` to the OpenRouter `:free` deployments and turn on `optional_pre_call_checks=["enforce_model_rate_limits"]` so `rpm`/`rpd` are **hard** limits, not routing weights. Shipped: `PRECALL_CHECKS` in `src/hermes_router.py`, `rpd`/`daily_reset_time` in `build_deployments()`, surfaced in `describe()["hard_limits"]`; tests in `test_hermes_models.py` + `test_hermes_router_e2e.py`.
+- [ ] Keep the pacer's monotonic min-interval (≥1.60 s NIM, ≥3.40 s `:free`) — LiteLLM has no equivalent — but drop the duplicated `max_parallel`/cooldown logic where the Router already does it.
+- [ ] `max_parallel_requests` queues overflow indefinitely in 1.113.4: `max_parallel_requests_queue_size` is **not present** in installed litellm 1.113.4 (grep of the package finds no such setting), so the pacer's semaphore stays; revisit when the pin moves.
+- [x] Keep `num_retries=0` explicit on every `:free` deployment (Router default is 2) — `build_deployments()` sets it and `Router(num_retries=0)`.
+- [x] Tests: min-interval spacing (stub e2e), deployment shape (`rpd`/`daily_reset_time`/`num_retries`/`rpm`), and `hard_limits` in `describe()`.
+- [x] The `rpd`-budget test: `test_rpd_is_enforced_by_litellm_before_dispatch` in `tests/test_hermes_router_e2e.py` — a stub deployment with `rpd: 2` + `enforce_model_rate_limits`; the third completion raises LiteLLM's `RateLimitError` ("RPD limit=2") and the provider stub sees only two requests (refusal before dispatch).
+
+**E2 — One orchestrator surface: route the app path through the same laws** · M · `src/llm_core.py`, `src/key_pool.py`
+- [x] The chat/agent path uses `key_pool` cooldowns but no min-interval. Shipped `src/llm_pacing.py` + `_pace_dispatch()` in `llm_core` (non-stream and stream), per key, for hosts with a published limit (OpenRouter `:free`, NVIDIA NIM, Groq). Local/paid hosts are never paced.
+- [x] Keep behaviour when pacing is disabled (`ODYSSEUS_LLM_PACING=0`): the pacer is a no-op, not a hang; a spent `:free` daily budget surfaces as `429` before dispatch.
+- [x] Tests: `tests/test_llm_pacing.py` (policy) + `tests/test_llm_core_pacing_wiring.py` (both call sites, cap → 429, disabled path, local host untouched). Full llm_core/key_pool sweep: 0 new failures vs the pre-change baseline.
+- [ ] Still open: surface per-endpoint pacing in the provider hub card (pairs with E4).
+- [x] Paced-path `429` policy: rotate to another credential for the same endpoint when the key pool has one; `llm_call_async()` and streaming call `_rotate_nonstream_key()` / `_rotate_stream_key()` on provider 429s, with bounded retry attempts. If no alternate key remains, the turn fails normally. Key-pool 429 rotation is covered by `tests/test_key_pool.py`; a direct llm_core pacing + alternate-key integration test remains desirable.
+
+**E3 — Council becomes the "council" half of the goal** · M · `src/council.py`, `routes/auto_routes.py`
+- [x] Council fanout walks keys/tiers instead of storming one endpoint: every call goes through `llm_core` (paced per key by `src/llm_pacing.py`), and each member carries `fallbacks` (plus `chair_fallbacks`) tried in order on failure/cap/refusal — `_safe_call_chain` in `src/council.py`, sanitized server-side in `routes/auto_routes.py`. Member/chair events now carry `answered_ref`; the pane shows "fallback: <model>".
+- [x] One-click **"Build my council"**: `POST /api/council/build` + `src.council.build_council` picks distinct models from the saved Auto pool (non-free/cloud chair, distinct persona per seat, other pool models as fallbacks, keep-local hard, excluded models never picked) and returns the call estimate + a per-endpoint RPM note. Council tab has a **Build my council** button; `councilFromBuild` / `councilCostText` helpers are Node-tested.
+- [x] Tests: fanout spacing per key (`tests/test_llm_pacing.py` — 4 calls on 1 key serialise, 4 keys don't wait); fallback chain + chair fallback + build-my-council (`tests/test_council.py`, `tests/test_provider_and_auto_routes.py`, `tests/test_provider_hub_chatbox_js.py`).
+
+**E4 — Harness run surface in the provider hub** · M · `static/js/providerHub.js`, `routes/hermes_routes.py`
+- [x] The Hermes harness (`POST /api/hermes/run`) had no UI; only the Team tab existed. Shipped a "Hermes" pane: task box, model-tier picker, live step/tool/compact log, running budget line, step + tool caps (and `RunBody` now accepts `max_tool_calls` / `compact_at_chars`).
+- [x] Status line on open from `GET /api/hermes/status`: litellm version or the `llm_core` fallback warning, NVIDIA key count, `:free` daily cap, whether app pacing is off.
+- [x] Node tests for the pure event → row helpers (`hermesStepRow`, `hermesRunState`, `hermesBudgetText`, `hermesStatusText`); `node --check`; SW cache bumped (`v1201`) so the pane ships.
+- [ ] Still open: a workspace picker in the pane (`ODYSSEUS_WORKSPACE_DEFAULT` is the server default today) and a per-key pacing table (in-window count, next dispatch) — needs an endpoint that takes an endpoint id, not just the registry dump.
+
+**E5 — Tool/MCP resilience (the original "tools keep failing" complaint)** · M · `src/hermes_tools.py`, `src/hermes_harness.py`, `src/mcp_manager.py`
+- [x] A failing tool/MCP call returns data and the loop continues. App MCP servers now share the contract: `call_tool` returns `{"error": ..., "exit_code": 1}` on any failure, and a timeout is tagged `failure_kind: "mcp_timeout"`.
+- [x] Timeout + one retry, model-visible error, so a hung tool/server cannot wedge the loop.
+  - Harness tools (`src/hermes_tools.py`): every tool now runs behind `asyncio.wait_for` on its thread hop, so a wedged read or command returns `{"ok": false, "timeout": true}` instead of blocking the loop; `dispatch_with_retry` retries *transient* failures once (`Permission denied`, `resource temporarily unavailable`, `timed out`, Windows file-lock text) and never retries a permanent one (unknown tool, bad args).
+  - MCP servers (`src/mcp_manager.py`): `ODYSSEUS_MCP_CALL_TIMEOUT_S` (default 60 s) bounds every non-browser call — not only Playwright. On timeout the wedged session is disconnected so the next call reconnects; the reconnect path is bounded too.
+- [x] Tool-call budget per step and a "no progress" detector: the same tool + same canonical args twice in a row stops the run with `stopped: "no_progress"` and the model's last reasoning, instead of burning the step cap. `HarnessConfig.max_repeats` (default 2, `0` disables); tool events carry a `repeat` count.
+- [x] Tests: hung tool times out (`test_hermes_tools.py`), retry once / give-up-once / no-retry-on-permanent (`test_hermes_tools.py`), loop continues; repeated identical call stops (`test_hermes_harness.py`); MCP timeout drops the session + transient classifier (`tests/test_mcp_call_timeout.py`).
+
+**E6 — Ops: make setup genuinely zero-touch** · S · `scripts/`, `docs/`
+- [x] `python scripts/hermes_doctor.py`: prints masked `.env` key presence, litellm version vs the floor, pacing the app will apply, live NIM slug check (`--offline` skips it), `.venv`/environment health, and the exact next command; `--json` for machines; exit 0 ready / 1 blocking. Tests: `tests/test_hermes_doctor.py` (7).
+- [x] `pip-audit (advisory)` CI job: diagnosed. The failure was pip-audit 2.10.0's own dry-run resolver creating a throwaway venv on the runner interpreter, where `soupsieve>=4.0.0` (3.11.5+ wheel) cannot resolve; `--strict` turned that dependency-collection error into a failure with zero findings. `.github/workflows/dependency-review.yml` now runs `pip-audit -r <file>` without `--strict` for all four invocations, so real findings still fail the job (exit 1) and only a collection error degrades to a warning.
+- [x] Safe version pairing documented in `docs/HERMES_HARNESS.md`: litellm ≥ 1.100.4 (shipped 1.113.4) + Python 3.11.5+ (the `soupsieve>=4.0.0` floor).
+
+**E7 — Reference-project intake (link-only, no vendoring)** · S each · `docs/REFERENCE_PROJECTS.md`
+- [x] `universal-modder` — **integration plan written** (requested 2026-12-14): `docs/UNIVERSAL_MODDER_PLAN.md` (4 phases: recon inventory → reversible patching → MCP-first RE/asset gen → skill pack + agent-team preset). Implementation stays open until approved.
+- [ ] `awesome-freellm-apis` — port its free-provider evidence rules (which key/model/limit came from where) into `src/provider_presets.py` guards.
+- [ ] `ChatDev` — the role/chat-chain model is already A1–A8; only the "code review loop" nuance is left (done in A7).
+- [ ] `SillyTavern` / `chatbox` — character cards + preset import are the reusable ideas; out of scope until the orchestrator is stable.
+- [ ] `ghidra-mcp` — lazy tool loading + convention enforcement for the MCP layer (pairs with E5).
+- [ ] `Decepticon` (assessed 2026-12-14) — **user decision: (a) gateway + (b) MCP server are a
+  separate add-on product**, not an Odysseus feature. Prototype plan written: `docs/DECEPTICON_ADDON_PLAN.md`
+  (Phase 0 feasibility questions → Phase 1 paced doorway → Phase 2 MCP preset → Phase 3 packaging
+  under `decepticon-addon/`). Nothing built yet; continues in parallel with Track A–E.
+  (c) borrow eco/max/test per-agent tiers + fresh-context-per-objective + tmux prompt detection
+  stays a design-reference idea for later. Never on the host holding API keys; never rebuilt in-app.
+n-reference idea for later. Never on the host holding API keys; never rebuilt in-app.

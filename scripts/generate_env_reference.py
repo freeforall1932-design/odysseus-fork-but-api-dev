@@ -353,6 +353,18 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
         "Password for the admin account created on first run. Setup refuses a value "
         "shorter than its minimum length rather than silently falling back.",
     ),
+    "ODYSSEUS_SETUP_TOKEN": (
+        "Deployment and first run", USER,
+        "Shared secret that also permits initial admin setup from a non-loopback "
+        "client when supplied in the `x-setup-token` header. Only honoured before "
+        "any account exists; leave unset in production.",
+    ),
+    "ODYSSEUS_ALLOW_REMOTE_SETUP": (
+        "Deployment and first run", USER,
+        "Set to 1/true/yes to permit initial admin setup from non-loopback clients "
+        "without a setup token. Never enable on an instance reachable from "
+        "untrusted networks.",
+    ),
     "ODYSSEUS_SKIP_ADMIN_PROMPT": (
         "Deployment and first run", USER,
         "Any non-empty value suppresses the interactive admin-credential prompt even "
@@ -373,6 +385,25 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
         "Set to 1 to turn off multi-key rotation entirely (every request uses "
         "the endpoint's own key). Useful for isolating a misbehaving provider "
         "pool; a pool needs two keys anyway, so most installs never set it.",
+    ),
+    "ODYSSEUS_LLM_PACING": (
+        "Model routing and providers", USER,
+        "Set to 0 to stop spacing chat/agent calls to providers with a "
+        "published rate limit (OpenRouter :free, NVIDIA NIM, Groq). On by "
+        "default because it is what keeps a burst of turns from coming back "
+        "as 429; local and paid endpoints are never paced either way.",
+    ),
+    "ODYSSEUS_OPENROUTER_DAILY_CAP": (
+        "Model routing and providers", USER,
+        "OpenRouter :free requests allowed per UTC day before the app stops "
+        "sending them: 50 on a free account, 1000 once at least $10 of "
+        "credits has been purchased. Every model on that endpoint shares it.",
+    ),
+    "ODYSSEUS_OPENROUTER_MODEL_SELECTOR": (
+        "Model routing and providers", USER,
+        "Set to 1 to send background work (summaries, titles, scheduled jobs) "
+        "to the :free variant of whichever OpenRouter model it picks, so it "
+        "cannot spend purchased credits. Foreground chat is never rewritten.",
     ),
     "ODYSSEUS_STARTUP_WARMUPS": (
         "Deployment and first run", USER,
@@ -498,6 +529,25 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
         "tools that execute code, mutate state or cause external side effects need "
         "a separate approval. Set to 0 to opt out.",
     ),
+    "ODYSSEUS_LOCAL_MCP_READ_TOOLS": (
+        "Agent loop and tool execution", USER,
+        "Security-relevant. Comma-separated exact MCP read-tool names "
+        "on configured stdio MCP servers. Only stdio servers qualify. "
+        "Declarations do not override built-in tool effects. Output remains "
+        "untrusted to prevent privilege escalation, but allows continuation to "
+        "declared write tools on the same stdio server without external taint. "
+        "Stdio transport does not guarantee network isolation. Automatic "
+        "same-store writes carry residual prompt-injection risk.",
+    ),
+    "ODYSSEUS_LOCAL_MCP_WRITE_TOOLS": (
+        "Agent loop and tool execution", USER,
+        "Security-relevant. Comma-separated exact MCP write-tool names "
+        "on configured stdio MCP servers. Only stdio servers qualify. "
+        "Declarations do not override built-in tool effects. Allowed to execute "
+        "after declared local reads on the same stdio server, but blocked once "
+        "external untrusted context enters the run. Authorization must still "
+        "originate from the trusted request grant.",
+    ),
     "ODYSSEUS_MCP_ALLOWED_COMMANDS": (
         "Agent loop and tool execution", USER,
         "Security-relevant. Comma-separated allowlist of MCP launcher basenames the "
@@ -583,6 +633,12 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
         "Browser automation", USER,
         "Upper bound in seconds for one browser MCP tool call. A call that exceeds "
         "it fails without being retried.",
+    ),
+    "ODYSSEUS_MCP_CALL_TIMEOUT_S": (
+        "Agent loop and tool execution", USER,
+        "Upper bound in seconds for one non-browser MCP tool call (default 60). "
+        "A hung server is disconnected and the call returns an error instead of "
+        "wedging the agent loop.",
     ),
     "ODYSSEUS_BROWSER_MCP_REQUIRE_CACHE": (
         "Browser automation", USER,
@@ -792,6 +848,10 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
     ),
 
     # -- Testing, capture and development tooling ---------------------------
+    "ODYSSEUS_TEST_PG_URL": (
+        "Testing, capture and development tooling", INTERNAL,
+        "PostgreSQL connection URL for running concurrent database tests against a live PostgreSQL instance.",
+    ),
     "ODYSSEUS_SKIP_RUN_HINT": (
         "Testing, capture and development tooling", INTERNAL,
         "Any non-empty value suppresses the `start the server with` hint at the end "
@@ -908,6 +968,10 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
         "Testing, capture and development tooling", INTERNAL,
         "Path to a local compact model GGUF file used in Cookbook serve lifecycle audit flows.",
     ),
+    "ODYSSEUS_VALIDATION_DIR": (
+        "Testing, capture and development tooling", INTERNAL,
+        "Directory where real application Playwright validation artifacts and reports are written.",
+    ),
 
     # -- Build and release metadata ----------------------------------------
     "ODYSSEUS_BUILD_VERSION": (
@@ -991,6 +1055,81 @@ VARIABLE_NOTES: dict[str, tuple[str, str, str]] = {
         "Deployment and first run", INTERNAL,
         "Seconds the server waits for in-flight requests and background loops to "
         "finish during a graceful shutdown.",
+    ),
+    "ODYSSEUS_ALLOWED_LOCAL_MODEL_ROOTS": (
+        "Speech and vision models", USER,
+        "Path-separated directories permitted as local roots for on-disk model "
+        "checkpoints under the model trust policy.",
+    ),
+    "ODYSSEUS_ALLOW_MODEL_SCRIPTS": (
+        "Speech and vision models", USER,
+        "Explicitly allow loading model repositories that contain Python execution "
+        "scripts; disabled by default under strict model trust.",
+    ),
+    "ODYSSEUS_ALLOW_PICKLE_WEIGHTS": (
+        "Speech and vision models", USER,
+        "Explicitly allow loading legacy pickle-serialized model weights when "
+        "safetensors are unavailable; disabled by default.",
+    ),
+    "ODYSSEUS_GROUNDING_REVISION": (
+        "Speech and vision models", USER,
+        "Pinned Hugging Face commit revision for the Grounding DINO model "
+        "used in gallery detection.",
+    ),
+    "ODYSSEUS_MODEL_ALLOWLIST": (
+        "Speech and vision models", USER,
+        "Comma-separated list of model identifiers permitted when model trust "
+        "allowlist enforcement is enabled.",
+    ),
+    "ODYSSEUS_MODEL_TRUST_ENFORCE_ALLOWLIST": (
+        "Speech and vision models", USER,
+        "Require local and remote model loads to match ODYSSEUS_MODEL_ALLOWLIST "
+        "when set to a truthy value.",
+    ),
+    "ODYSSEUS_MODEL_TRUST_POLICY": (
+        "Speech and vision models", USER,
+        "Model loading trust policy mode controlling safetensors, revision "
+        "pinning, and remote code execution checks.",
+    ),
+    "ODYSSEUS_OFFLINE_MODELS": (
+        "Speech and vision models", USER,
+        "Restrict model loaders to cached local files and block outbound model "
+        "downloads when set to a truthy value.",
+    ),
+    "ODYSSEUS_OFFLINE_TESTS": (
+        "Testing, capture and development tooling", INTERNAL,
+        "Run security wheel and dependency tests strictly offline without "
+        "network downloads.",
+    ),
+    "ODYSSEUS_REALESRGAN_ALLOW_NETWORK": (
+        "Testing, capture and development tooling", INTERNAL,
+        "Permit network fetches during Real-ESRGAN patched wheel security "
+        "tests when explicitly enabled.",
+    ),
+    "ODYSSEUS_REALESRGAN_CACHE_DIR": (
+        "Data directories and paths", USER,
+        "Override the cache directory used when building and storing patched "
+        "BasicSR and Real-ESRGAN wheels.",
+    ),
+    "ODYSSEUS_REALESRGAN_SDIST_DIR": (
+        "Data directories and paths", USER,
+        "Local directory containing pinned BasicSR source distributions for "
+        "offline patched wheel builds.",
+    ),
+    "ODYSSEUS_SAM_REVISION": (
+        "Speech and vision models", USER,
+        "Pinned Hugging Face commit revision for the Segment Anything model "
+        "used in gallery segmentation.",
+    ),
+    "ODYSSEUS_STRICT_SECURITY_TESTS": (
+        "Testing, capture and development tooling", INTERNAL,
+        "Fail instead of skipping when optional build tools or caches are "
+        "absent in security test suites.",
+    ),
+    "ODYSSEUS_TRUST_REMOTE_CODE": (
+        "Speech and vision models", USER,
+        "Explicitly permit Hugging Face trust_remote_code execution during "
+        "model loading; disabled by default.",
     ),
 }
 

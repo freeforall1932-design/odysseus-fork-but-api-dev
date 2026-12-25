@@ -19,6 +19,13 @@ updates:
     groups:
       python:
         patterns: ["*"]
+    # The built-in MCP servers use the v1 low-level Server API; MCP 2.x is a
+    # breaking rewrite that must land as a deliberate migration, not as a
+    # grouped bump relaxing mcp<2 to mcp<3 (PR #30 did exactly that and
+    # broke fresh installs). Remove this ignore only with that migration.
+    ignore:
+      - dependency-name: "mcp"
+        versions: [">= 2"]
 
   # Frontend / tooling npm packages (package.json).
   - package-ecosystem: npm
@@ -46,3 +53,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # Hold at 3.14.x until cp315 wheels exist for the native dependencies
+    # (onnxruntime, pydantic-core, tokenizers): PR #25's 3.15.1 base fails
+    # `pip install -r requirements.txt` in the image build today. Remove
+    # this ignore once those wheels land and the image build is re-verified.
+    ignore:
+      - dependency-name: "python"
+        versions: [">= 3.15"]
