@@ -181,8 +181,12 @@ def reset(endpoint_id: Optional[str] = None) -> None:
         if endpoint_id is None:
             _HEALTH.clear()
             _POOL_CACHE.clear()
+            _PREFILL_SUPPORT.clear()
+            _PREFILL_BUFFER_TOKENS.clear()
         else:
             _POOL_CACHE.pop(endpoint_id, None)
+            _PREFILL_SUPPORT.pop(endpoint_id, None)
+            _PREFILL_BUFFER_TOKENS.pop(endpoint_id, None)
             for composite in [c for c in _HEALTH if c[0] == endpoint_id]:
                 _HEALTH.pop(composite, None)
     with _ENDPOINT_KEY_FP_CACHE_LOCK:
@@ -247,6 +251,53 @@ def health_snapshot(endpoint_id: str) -> Dict[str, KeyHealth]:
             for (ep, key_fp), entry in _HEALTH.items()
             if ep == endpoint_id
         }
+
+
+# ------------------------------------------------------- assistant-prefill facts (B3/B4)
+#
+# Some providers reject a conversation whose last turn is a prefilled
+# assistant message (the shape mid-answer key rotation resumes with).
+# ``src/llm_core.stream_llm`` learns this per endpoint at runtime — keyed by
+# the request URL it already has — and remembers it here so later requests
+# skip the doomed continuation. The buffer size is the B4 opt-in: when
+# prefill is unsupported, holding the first N token chunks makes a
+# from-scratch restart invisible. Default 0 = off, and buffering never
+# engages for endpoints that accept prefill.
+
+_PREFILL_SUPPORT: Dict[str, bool] = {}
+_PREFILL_BUFFER_TOKENS: Dict[str, int] = {}
+
+
+def supports_assistant_prefill(endpoint_id: str) -> bool:
+    """Whether this endpoint accepted a prefilled assistant turn (default True)."""
+    if not endpoint_id:
+        return True
+    with _LOCK:
+        return _PREFILL_SUPPORT.get(endpoint_id, True)
+
+
+def mark_prefill_unsupported(endpoint_id: str) -> None:
+    """Remember that this endpoint rejected an assistant prefill (B3)."""
+    if not endpoint_id:
+        return
+    with _LOCK:
+        _PREFILL_SUPPORT[endpoint_id] = False
+
+
+def prefill_buffer_tokens(endpoint_id: str) -> int:
+    """Held-back token chunks at stream start for this endpoint (0 = off)."""
+    if not endpoint_id:
+        return 0
+    with _LOCK:
+        return max(0, _PREFILL_BUFFER_TOKENS.get(endpoint_id, 0))
+
+
+def set_prefill_buffer_tokens(endpoint_id: str, tokens: int) -> None:
+    """Opt an endpoint into the B4 adaptive buffer (first N token chunks held)."""
+    if not endpoint_id:
+        return
+    with _LOCK:
+        _PREFILL_BUFFER_TOKENS[endpoint_id] = max(0, int(tokens))
 
 
 # --------------------------------------------------------------------------- credentials

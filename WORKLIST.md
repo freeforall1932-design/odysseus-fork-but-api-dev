@@ -80,14 +80,14 @@ The litellm pin question is resolved in `docs/LITELLM_PIN_RESEARCH.md` (shipped 
 **B2 — Seamless mid-answer continuation** · done (`3e2405f4`) · `src/llm_core.py`
 - [x] Pre-first-token failure restarts on the next key; mid-answer failure resumes from the partial text; tool-call streams are never spliced; capped at 3 continuations.
 
-**B3 — Providers that reject a prefilled assistant turn** · S
-- [ ] Detect the 4xx that follows a continuation attempt (no tokens emitted, message matches "assistant"/"prefill"/"last message"), remember it per endpoint (`supports_assistant_prefill` in the pool cache or a small prefs key), and answer 400-class errors with the original failure instead of a confusing one.
-- [ ] Tests: continuation rejected → original error surfaces once, endpoint marked, next run restarts cleanly instead of trying to continue.
+**B3 — Providers that reject a prefilled assistant turn** · S — done
+- [x] Detect the 4xx that follows a continuation attempt (no tokens emitted, message matches "assistant"/"prefill"/"last message"), remember it per endpoint (`supports_assistant_prefill` in the pool cache), and answer 400-class errors with the original failure instead of a confusing one. (`stream_llm` tracks the in-flight continuation: a prefill-shaped 4xx before any token marks the endpoint via `key_pool.mark_prefill_unsupported`, stops burning continuations, and re-emits the original error chunk verbatim. Later requests skip continuation entirely — the failure surfaces on the spot.)
+- [x] Tests: continuation rejected → original error surfaces once, endpoint marked, next run restarts cleanly instead of trying to continue. (`tests/test_llm_core_prefill_fallback.py`)
 
-**B4 — Optional adaptive buffer (the "middle option")** · S
-- [ ] Opt-in per endpoint: when prefill is unsupported (B3) hold the first N tokens (default 0 = off) before flushing, so a failure can restart invisibly.
-- [ ] Must never change latency for endpoints that support prefill.
-- [ ] Tests: buffered path emits in order, flush on completion, no duplication after a restart.
+**B4 — Optional adaptive buffer (the "middle option")** · S — done
+- [x] Opt-in per endpoint: when prefill is unsupported (B3) hold the first N tokens (default 0 = off) before flushing, so a failure can restart invisibly. (`key_pool.set_prefill_buffer_tokens(url, N)`; while buffering, held chunks are dropped on a key-scoped failure and the request restarts from scratch on the next key — the user never saw them. Held chunks flush in order at the threshold, on completion, and ahead of a terminal error.)
+- [x] Must never change latency for endpoints that support prefill. (Buffering only engages when the endpoint is known to refuse prefill; a gated-stream test proves chunks still pass through immediately for supported endpoints. UI affordance for the opt-in is a follow-up — the pool card has no such control yet.)
+- [x] Tests: buffered path emits in order, flush on completion, no duplication after a restart. (`tests/test_llm_core_prefill_fallback.py`)
 
 **B5 — Continuation visibility** · S (optional) — done
 - [x] Emit a lightweight `data: {"type": "resumed"}` event and show a subtle "continued on another key" marker in the message meta, so the user can see rotation happened without it interrupting the text. (`stream_llm` emits `{"type": "resumed", "continued": bool}` once after any rotation — provider-error resume/restart or pace-cap; both chat stream consumers append a subtle role-line marker that survives label rewrites. SW precache stamps bumped accordingly.)

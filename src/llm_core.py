@@ -3385,6 +3385,19 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: Op
     # can see the turn continued on another key without interrupting text.
     rotation_pending = False
     rotation_continued = False
+    # B3/B4: a continuation attempt whose prefilled assistant turn the
+    # provider rejects. ``original_error_chunk`` is the failure that
+    # triggered the attempt, re-emitted verbatim if the prefill is refused
+    # so the user sees the real problem, not the confusing 4xx about
+    # "assistant"/"prefill". ``buffered_chunks`` holds not-yet-shown SSE
+    # chunks (B4) while this endpoint is known to refuse prefill: a failure
+    # before the flush can restart invisibly because nothing was emitted.
+    continuation_attempted = False
+    original_error_chunk = ""
+    buffer_limit = _prefill_buffer_limit(url)
+    buffer_done = buffer_limit <= 0
+    buffered_chunks: List[str] = []
+    buffer_token_count = 0
 
     while True:
         rotated = False
@@ -3415,6 +3428,12 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: Op
             authority = active_request_authority()
             if authority is not None and not authority.owner_is_current():
                 raise _FallbackIneligibleHTTPException(403, "The account for this operation is no longer active.")
+            emitted_this_attempt = False
+            attempt_buffering = (
+                buffer_limit > 0
+                and not buffer_done
+                and not _prefill_supported(url)
+            )
             async for chunk in _stream_llm_inner(
                 url,
                 model,
@@ -3432,15 +3451,43 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: Op
             ):
                 status, message = _stream_error_payload(chunk)
                 if status is not None:
+                    # B3: a continuation attempt refused before emitting a
+                    # token names the prefill itself ("assistant"/"prefill"/
+                    # "last message"). Remember the endpoint refuses prefill,
+                    # stop burning continuations on it, and surface the
+                    # original failure instead of the confusing 4xx.
+                    if (
+                        continuation_attempted
+                        and not emitted_this_attempt
+                        and 400 <= status < 500
+                        and _PREFILL_REJECT_RE.search(message or "")
+                    ):
+                        _mark_prefill_unsupported(url)
+                        logger.info(
+                            "key pool: provider rejected assistant prefill "
+                            "(status=%s, url=%s); continuation will be skipped",
+                            status, url,
+                        )
+                        for held in buffered_chunks:
+                            yield held
+                        buffered_chunks.clear()
+                        buffer_done = True
+                        yield original_error_chunk or chunk
+                        return
                     # Nothing shown yet, or the answer stopped mid-sentence: both
                     # are recoverable on another key. A partial tool-call stream
                     # is not: restarting it would double-execute tools.
+                    # Held-back (B4) text was never shown, so it does not block
+                    # an invisible restart; an endpoint known to refuse
+                    # prefill skips continuation entirely (B3).
                     can_resume = (
                         bool(partial_text)
                         and not tool_emitted
                         and continuations < max_continuations
+                        and _prefill_supported(url)
                     )
-                    can_restart = not partial_text and not tool_emitted
+                    shown_text = "" if attempt_buffering else partial_text
+                    can_restart = not shown_text and not tool_emitted
                     if can_resume or can_restart:
                         rotated_headers = _rotate_stream_key(
                             active_headers, url, status, message, tried_keys,
@@ -3452,8 +3499,27 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: Op
                             rotation_continued = can_resume
                             if can_resume:
                                 continuations += 1
+                                continuation_attempted = True
+                                original_error_chunk = chunk
                                 call_messages = _continuation_messages(messages, partial_text)
+                            else:
+                                # Invisible restart: held-back chunks were
+                                # never shown, so drop them and re-run clean.
+                                partial_text = ""
+                                buffered_chunks.clear()
+                                buffer_token_count = 0
+                                continuation_attempted = False
+                                original_error_chunk = ""
+                                call_messages = messages
                             break
+                    # Terminal error: flush held chunks first so shown text
+                    # still precedes the failure, then surface the error.
+                    for held in buffered_chunks:
+                        yield held
+                    buffered_chunks.clear()
+                    buffer_done = True
+                    yield chunk
+                    continue
                 if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                     body = chunk[6:].strip()
                     if '"tool_calls"' in body or '"type": "tool' in body:
@@ -3461,8 +3527,23 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: Op
                 delta = _stream_delta_text(chunk)
                 if delta:
                     partial_text += delta
-                yield chunk
+                    emitted_this_attempt = True
+                if attempt_buffering:
+                    buffered_chunks.append(chunk)
+                    if delta:
+                        buffer_token_count += 1
+                        if buffer_token_count >= buffer_limit:
+                            for held in buffered_chunks:
+                                yield held
+                            buffered_chunks.clear()
+                            buffer_done = True
+                            attempt_buffering = False
+                else:
+                    yield chunk
         if not rotated:
+            for held in buffered_chunks:
+                yield held
+            buffered_chunks.clear()
             return
 
 
@@ -3497,6 +3578,44 @@ def _continuation_messages(messages: List[Dict], partial_text: str) -> List[Dict
     half-written word would make the resumed answer repeat it.
     """
     return list(messages) + [{"role": "assistant", "content": partial_text}]
+
+
+# B3: providers that refuse a prefilled assistant turn say so with a 4xx
+# naming the prefill ("assistant"/"prefill"/"last message") before emitting
+# any token. Other failures after a continuation attempt are ordinary
+# key-scoped errors and keep rotating as before.
+_PREFILL_REJECT_RE = re.compile(r"assistant|prefill|last message", re.IGNORECASE)
+
+
+def _prefill_supported(url: str) -> bool:
+    """Endpoint prefill fact from the pool cache (default True). Never raises."""
+    try:
+        from src import key_pool
+
+        return key_pool.supports_assistant_prefill(url)
+    except Exception:  # pragma: no cover - detection must never break streaming
+        logger.debug("prefill support lookup failed", exc_info=True)
+        return True
+
+
+def _mark_prefill_unsupported(url: str) -> None:
+    try:
+        from src import key_pool
+
+        key_pool.mark_prefill_unsupported(url)
+    except Exception:  # pragma: no cover - detection must never break streaming
+        logger.debug("prefill-unsupported marking failed", exc_info=True)
+
+
+def _prefill_buffer_limit(url: str) -> int:
+    """B4 opt-in buffer size for this endpoint (0 = off). Never raises."""
+    try:
+        from src import key_pool
+
+        return key_pool.prefill_buffer_tokens(url)
+    except Exception:  # pragma: no cover - detection must never break streaming
+        logger.debug("prefill buffer lookup failed", exc_info=True)
+        return 0
 
 
 async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperature: Optional[float] = None,
