@@ -184,8 +184,9 @@ What was actually re-verified rather than assumed:
 | CI shard 3 red while 1/2/4 passed | could not read the Actions log from the sandbox; re-ran the shard with a temporary annotation step and got the test id — an upstream test booted the app lifespan and poisoned the next agent-loop test in the same shard | Fixed (B14) |
 | DeepSeek/other `data: {"error": ...}` 200-shaped streams rotate | inner branches emit derived-status error events; balance errors now classify to 402 so outer rotation engages (B8) | Fixed (B8) |
 
-Not done, and not hidden: Track A (agent team) has not been started; B3/B4/B5, B7–B12,
-C3 (ongoing) and D1–D3 are open. Everything else from this session is committed, pushed and covered by the checks above.
+Not done, and not hidden: Track A (agent team) has not been started; B10 (needs a browser),
+C3 (ongoing) and D1–D3 are open. B1–B9 and B11–B14 are done. Everything else from this
+session is committed, pushed and covered by the checks above.
 
 ## How to verify each task
 
