@@ -22,7 +22,12 @@ accounts, billing and model access remain theirs.
 
 Gemini-native and OpenAI-Responses models appear in the catalog but are marked
 **not supported** and cannot be selected: Odysseus speaks OpenAI chat-completions
-and Anthropic Messages today, not Gemini's native API or the Responses API.
+and Anthropic Messages today, not Gemini's native API or the Responses API. That
+is a deliberate decision (WORKLIST D2, 2026-12-24), not an oversight: those two
+gateways' request/response shapes can only be verified against a live license
+(D1), and guessing them would risk silently broken endpoints. They stay badged
+and unselectable until a live check passes; any future gateway style likewise
+defaults to hidden until Odysseus implements and verifies it.
 
 The license key on the endpoint is a normal credential, so it also participates in the
 [key pool](KEY_POOL.md): if Chatbox rate-limits or the plan quota runs out, Odysseus rotates to
