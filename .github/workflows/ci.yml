@@ -393,6 +393,47 @@ jobs:
             --junitxml="$RUNNER_TEMP/pytest-report.xml" \
             -o junit_duration_report=total
 
+      # TEMPORARY DIAGNOSTIC (owner-approved 2026-12-24): republish failed
+      # test names as check-run annotations. The Arena sandbox cannot fetch
+      # Actions logs/artifacts (egress allowlist), but annotations are
+      # readable via api.github.com. Remove this step once the shard
+      # failures are identified (see B14 notes in WORKLIST.md).
+      - name: Publish failed tests as annotations (temporary)
+        if: always() && steps.docs-check.outputs.docs_only != 'true'
+        env:
+          REPORT: ${{ runner.temp }}/pytest-report.xml
+        run: |
+          if [ ! -f "$REPORT" ]; then
+            echo "No JUnit report at $REPORT; skipping."
+            exit 0
+          fi
+          python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+
+          def esc(text):
+              return (
+                  text.replace("%", "%25")
+                  .replace("\r", "%0D")
+                  .replace("\n", "%0A")
+              )
+
+          try:
+              root = ET.parse(os.environ["REPORT"]).getroot()
+          except Exception as exc:
+              print(f"::error title=Temporary diagnostic::unreadable JUnit report: {esc(str(exc))}")
+              raise SystemExit(0)
+
+          failed = []
+          for case in root.iter("testcase"):
+              if any(child.tag in ("failure", "error") for child in case):
+                  failed.append(f"{case.get('classname')}::{case.get('name')}")
+          for name in failed[:48]:
+              print(f"::error title=Failed test (temporary diagnostic)::{esc(name)}")
+          summary = esc(", ".join(failed))[:3000]
+          print(f"::error title=Shard failures (temporary diagnostic)::count={len(failed)} {summary}")
+          PY
+
       - name: Record shard metadata sidecar
         if: always() && steps.docs-check.outputs.docs_only != 'true'
         env:
