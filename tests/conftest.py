@@ -327,6 +327,36 @@ def _no_leaked_app_key_cache():
 
 
 @pytest.fixture(autouse=True)
+def _no_leaked_middleware_token():
+    """Keep core.middleware's process-random internal token stable per shard.
+
+    INTERNAL_TOOL_TOKEN is module-level random state. A test that deletes
+    and re-imports core.middleware (or assigns the token) leaves a fresh
+    module/token in sys.modules, desyncing it from modules that captured
+    require_admin at import time; later internal-tool loopback calls then
+    fail their token check and fall through to the session-cookie admin
+    gate (test_s1_hwfit_sealed_contract 403 in shard 1). Restoring the
+    original module object and token here makes shard order irrelevant
+    for this vector.
+    """
+    import core.middleware as middleware
+
+    module_before = sys.modules.get("core.middleware")
+    token_before = middleware.INTERNAL_TOOL_TOKEN
+    try:
+        yield
+    finally:
+        if sys.modules.get("core.middleware") is not module_before:
+            sys.modules["core.middleware"] = module_before
+            core_pkg = sys.modules.get("core")
+            if core_pkg is not None and module_before is not None:
+                core_pkg.middleware = module_before
+        current = sys.modules.get("core.middleware")
+        if current is not None and getattr(current, "INTERNAL_TOOL_TOKEN", None) != token_before:
+            current.INTERNAL_TOOL_TOKEN = token_before
+
+
+@pytest.fixture(autouse=True)
 def _no_leaked_module_stubs():
     """Fail the test that leaves a bare ``src.*``/``core.*`` stub behind.
 

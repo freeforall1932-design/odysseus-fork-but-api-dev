@@ -130,9 +130,12 @@ The litellm pin question is resolved in `docs/LITELLM_PIN_RESEARCH.md` (shipped 
   never reproduced on `main` only because `tests/_shards.py` packs by file set: this branch's new
   Chatbox/key-pool test files shifted the polluter in front of the victim. The version test now calls
   `TestClient(app)` without entering the lifespan — the route is auth-exempt and needs none of it.
-- [ ] Still open: nothing stops the next app-boot test from leaking the same globals. A shared fixture
-  that snapshots and restores process state (or a subprocess rule for app-boot tests) would make shard
-  order irrelevant.
+- [x] A shared fixture now snapshots and restores `core.middleware` identity + `INTERNAL_TOOL_TOKEN`
+  per test (`_no_leaked_middleware_token` in `tests/conftest.py`), alongside the existing
+  effects-store/app-key/module-stub guards. A test that re-imports `core.middleware` (re-rolling the
+  process-random token) can no longer desync `require_admin` from `_internal_headers` for later tests
+  in the shard (`test_s1_hwfit_sealed_contract` 403 in shard 1); the poisoner test itself now wraps its
+  re-import in `preserve_import_state`.
 
 ---
 
