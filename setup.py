@@ -58,7 +58,9 @@ DIRS = [
 
 def create_dirs():
     for d in DIRS:
-        os.makedirs(d, exist_ok=True)
+        # mode only applies to directories actually created; existing ones
+        # keep their permissions (audit A-1: data dirs hold DB/uploads).
+        os.makedirs(d, mode=0o750, exist_ok=True)
         print(f"  [ok] {os.path.relpath(d, BASE_DIR)}/")
 
 
@@ -256,16 +258,34 @@ def create_default_admin():
         return "skipped"
 
 
+def _tighten_permissions(path):
+    """Best-effort owner-only permissions (audit A-1).
+
+    ``.env`` ends up holding API keys, so it should never be group/world
+    readable. ``shutil.copy2`` would inherit ``.env.example``'s mode
+    (typically 0644); tighten explicitly instead. POSIX only, and never
+    fatal — a filesystem that rejects chmod must not break setup.
+    """
+    if os.name != "posix":
+        return
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
 def create_env():
     """Copy .env.example to .env if it doesn't exist."""
     env_path = os.path.join(BASE_DIR, ".env")
     example_path = os.path.join(BASE_DIR, ".env.example")
     if os.path.exists(env_path):
+        _tighten_permissions(env_path)
         print("  [skip] .env already exists")
         return
     if os.path.exists(example_path):
         import shutil
-        shutil.copy2(example_path, env_path)
+        shutil.copyfile(example_path, env_path)
+        _tighten_permissions(env_path)
         print("  [ok] .env created from .env.example")
         print("        ** Edit .env with your LLM host and API keys **")
     else:

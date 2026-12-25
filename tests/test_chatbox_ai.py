@@ -100,6 +100,9 @@ def test_key_helpers_never_reveal_the_key():
     assert LICENSE not in masked
     short = cb.mask_key("abcd")
     assert len(short) == 4 and short.startswith("ab") and "cd" not in short
+    # 9–12 char keys: first 2 chars + padding only, never the tail.
+    ten = cb.mask_key("0123456789")
+    assert ten == "01********" and "89" not in ten and "234567" not in ten
 
 
 # --------------------------------------------------------------------------- discovery

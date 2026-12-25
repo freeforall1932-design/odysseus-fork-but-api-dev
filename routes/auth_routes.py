@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from typing import Optional
 import asyncio
 import contextlib
+import hmac
 import logging
 import os
 import tempfile
@@ -16,7 +17,7 @@ from pathlib import Path
 from core.atomic_io import atomic_write_json, atomic_write_text
 from core.auth import AuthManager, RESERVED_USERNAMES, SetAdminResult, TOKEN_TTL, username_error
 from src.constants import DEEP_RESEARCH_DIR, MEMORY_FILE, PASSWORD_MIN_LENGTH, SKILLS_DIR
-from src.auth_helpers import _auth_disabled, is_delegated_credential
+from src.auth_helpers import _auth_disabled, is_delegated_credential, is_direct_loopback_request
 from src.rate_limiter import RateLimiter, extract_client_ip
 from src.settings_scrub import project_user_settings, scrub_settings
 from src import tool_capabilities
@@ -121,6 +122,37 @@ def _secure_cookie(request: Request) -> bool:
     return request.url.scheme == "https" or forwarded_proto.strip().lower() == "https"
 
 
+def _setup_permitted(request: Request) -> bool:
+    """Whether this request may bootstrap the first admin account (audit A-3).
+
+    ``POST /api/auth/setup`` is reachable unauthenticated by design — on a
+    fresh install there is nobody to authenticate as — which means anyone
+    who can reach an unconfigured instance first becomes its admin. Remote
+    first-run is therefore an explicit operator decision, not the default:
+
+    * a direct loopback request (the normal local first-run, SSH tunnel,
+      or ``curl`` on the host) — via ``is_direct_loopback_request``, which
+      also rejects proxy-forwarded and cross-site requests; or
+    * a bootstrap secret provisioned out of band on the host
+      (``ODYSSEUS_SETUP_TOKEN``), supplied as the ``X-Setup-Token`` header
+      and compared in constant time; or
+    * the operator's explicit opt-in ``ODYSSEUS_ALLOW_REMOTE_SETUP=1`` for
+      installs knowingly exposed behind their own authenticated proxy.
+
+    With none of these, remote setup is refused even on an unconfigured
+    instance. ``is_configured`` is still checked first by the caller, so
+    this gate leaks nothing once an account exists.
+    """
+    if is_direct_loopback_request(request):
+        return True
+    expected = (os.getenv("ODYSSEUS_SETUP_TOKEN") or "").strip()
+    if expected:
+        supplied = request.headers.get("x-setup-token") or ""
+        if hmac.compare_digest(supplied, expected):
+            return True
+    return (os.getenv("ODYSSEUS_ALLOW_REMOTE_SETUP") or "").strip().lower() in {"1", "true", "yes"}
+
+
 def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
     router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -154,6 +186,13 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
             raise HTTPException(429, "Too many requests - try again later")
         if auth_manager.is_configured:
             raise HTTPException(400, "Already configured")
+        if not _setup_permitted(request):
+            raise HTTPException(403, "First-run setup is restricted to local "
+                                     "requests. Run setup from the machine "
+                                     "hosting Odysseus (or python setup.py), "
+                                     "provision ODYSSEUS_SETUP_TOKEN, or "
+                                     "explicitly opt in with "
+                                     "ODYSSEUS_ALLOW_REMOTE_SETUP=1.")
         if len(body.password) < PASSWORD_MIN_LENGTH:
             raise HTTPException(400, f"Password must be at least {PASSWORD_MIN_LENGTH} characters")
         if len(body.password.encode("utf-8")) > 72:

@@ -215,7 +215,9 @@ def mask_key(license_key: str) -> str:
     key = normalize_key(license_key)
     if not key:
         return ""
-    if len(key) <= 8:
+    if len(key) <= 12:
+        # Short license keys: never echo the tail — first 2 chars only,
+        # the rest padded. (Previously revealed first-2 + last-(n-2).)
         return key[:2] + "*" * max(0, len(key) - 2)
     return f"{key[:4]}…{key[-4:]}"
 

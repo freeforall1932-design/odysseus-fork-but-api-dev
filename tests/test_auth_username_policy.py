@@ -29,7 +29,7 @@ def test_username_error_requires_a_name():
 def test_setup_rejects_bad_username(tmp_path, name):
     mgr = _make_manager(tmp_path)
     endpoint, SetupRequest = _setup_endpoint(mgr)
-    request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"))
+    request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={})
 
     with pytest.raises(HTTPException) as exc:
         asyncio.run(endpoint(body=SetupRequest(username=name, password="long-enough-pw"), request=request))
@@ -43,7 +43,7 @@ def test_signup_rejects_bad_username(tmp_path):
     mgr.create_user("admin", "admin-password", is_admin=True)
     mgr.signup_enabled = True
     endpoint, SignupRequest = _signup_endpoint(mgr)
-    request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"))
+    request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"), headers={})
 
     with pytest.raises(HTTPException) as exc:
         asyncio.run(endpoint(body=SignupRequest(username="a/b", password="long-enough-pw"), request=request))

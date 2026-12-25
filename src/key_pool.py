@@ -92,7 +92,9 @@ def mask_key(api_key: Optional[str]) -> str:
     key = normalize_key(api_key)
     if not key:
         return ""
-    if len(key) <= 8:
+    if len(key) <= 12:
+        # Short credentials: revealing first-6 + last-4 would expose most of
+        # a ≤12-char key and make it brute-forceable. One leading char only.
         return key[0] + "…" if len(key) > 1 else "…"
     return f"{key[:6]}…{key[-4:]}"
 
@@ -550,7 +552,11 @@ def add_key(
             row = existing
         else:
             row = ProviderKey(
-                id=key_id(key),
+                # Scoped by endpoint: the same credential pooled on two
+                # endpoints must not collide on the primary key. Rows created
+                # before this change keep their unscoped ids and still load,
+                # describe, and remove fine (all lookups are by stored id).
+                id=f"{endpoint_id}:{key_id(key)}",
                 endpoint_id=endpoint_id,
                 owner=owner,
                 label=label or mask_key(key),

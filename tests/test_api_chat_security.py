@@ -116,11 +116,13 @@ class _Endpoint:
         self,
         *,
         owner,
+        id="ep-test-1",
         is_enabled=True,
         created_at=1,
         base_url="https://api.example.com/v1",
         api_key=None,
     ):
+        self.id = id
         self.owner = owner
         self.is_enabled = is_enabled
         self.created_at = created_at
@@ -175,9 +177,11 @@ class _DB:
 
 
 class _ChatSession:
-    def __init__(self, endpoint_url, model):
+    def __init__(self, endpoint_url, model, *, endpoint_id=None, owner=None):
         self.endpoint_url = endpoint_url
         self.model = model
+        self.endpoint_id = endpoint_id
+        self.owner = owner
         self.headers = {}
         self.history = []
 
@@ -189,15 +193,21 @@ class _SessionManager:
     def __init__(self):
         self.created = []
         self.save_calls = 0
+        self.sessions = {}
 
-    def create_session(self, *, session_id, name, endpoint_url, model, owner):
-        session = _ChatSession(endpoint_url, model)
+    def get_session(self, session_id):
+        return self.sessions[session_id]
+
+    def create_session(self, *, session_id, name, endpoint_url, model, owner, endpoint_id=None):
+        session = _ChatSession(endpoint_url, model, endpoint_id=endpoint_id, owner=owner)
+        self.sessions[session_id] = session
         self.created.append({
             "session_id": session_id,
             "name": name,
             "endpoint_url": endpoint_url,
             "model": model,
             "owner": owner,
+            "endpoint_id": endpoint_id,
             "session": session,
         })
         return session
@@ -401,4 +411,115 @@ async def test_api_chat_fallback_trusts_configured_local_endpoint(monkeypatch):
     assert response["response"] == "mocked response"
     assert response["model"] == "local-model"
     assert session_manager.created[0]["endpoint_url"] == "http://localhost:11434/v1/chat/completions"
+    # Configured-endpoint sessions are stamped so resume trusts their URL.
+    assert session_manager.created[0]["endpoint_id"] == str(local_endpoint.id)
     assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_api_chat_resume_rejects_rebound_direct_session(monkeypatch):
+    # Audit A-2: a direct (token-supplied base_url) session persists its
+    # endpoint_url. If the hostname later resolves to a non-public address
+    # (DNS rebind), resume must refuse before anything is sent.
+    webhook_routes = _load_webhook_routes_for_test(monkeypatch)
+    _install_sync_chat_stubs(monkeypatch)
+
+    def _blocked(url, *, max_length=2048):
+        raise ValueError("URL must point to a public HTTP(S) endpoint")
+
+    monkeypatch.setattr(webhook_routes, "validate_public_http_url", _blocked)
+
+    session_manager = _SessionManager()
+    seeded = _ChatSession(
+        "https://api.example.com/v1/chat/completions", "direct-model",
+        endpoint_id=None, owner="alice",
+    )
+    session_manager.sessions["sid-direct"] = seeded
+
+    sync_chat = _sync_chat_endpoint(webhook_routes, session_manager)
+    body = types.SimpleNamespace(
+        message="hello",
+        model=None,
+        api_key=None,
+        base_url=None,
+        provider=None,
+        session="sid-direct",
+    )
+
+    with pytest.raises(webhook_routes.HTTPException) as exc:
+        await sync_chat(_Request(owner="alice"), body)
+
+    assert exc.value.status_code == 400
+    assert "no longer resolves to a public URL" in exc.value.detail
+    assert seeded.history == []  # nothing was sent
+
+
+@pytest.mark.asyncio
+async def test_api_chat_resume_allows_still_public_direct_session(monkeypatch):
+    webhook_routes = _load_webhook_routes_for_test(monkeypatch)
+    _install_sync_chat_stubs(monkeypatch)
+
+    calls = []
+
+    def _validate(url, *, max_length=2048):
+        calls.append(url)
+        return url
+
+    monkeypatch.setattr(webhook_routes, "validate_public_http_url", _validate)
+
+    session_manager = _SessionManager()
+    seeded = _ChatSession(
+        "https://api.example.com/v1/chat/completions", "direct-model",
+        endpoint_id=None, owner="alice",
+    )
+    session_manager.sessions["sid-direct"] = seeded
+
+    sync_chat = _sync_chat_endpoint(webhook_routes, session_manager)
+    body = types.SimpleNamespace(
+        message="hello",
+        model=None,
+        api_key=None,
+        base_url=None,
+        provider=None,
+        session="sid-direct",
+    )
+
+    response = await sync_chat(_Request(owner="alice"), body)
+
+    assert response["response"] == "mocked response"
+    assert calls == ["https://api.example.com/v1/chat/completions"]
+
+
+@pytest.mark.asyncio
+async def test_api_chat_resume_trusts_stamped_configured_endpoint(monkeypatch):
+    # A session stamped with a configured endpoint_id is admin-trusted:
+    # LAN endpoints resume without public revalidation (audit A-2 scope).
+    webhook_routes = _load_webhook_routes_for_test(monkeypatch)
+    _install_sync_chat_stubs(monkeypatch)
+
+    def _validate(url, *, max_length=2048):
+        raise AssertionError("stamped endpoint sessions must not be revalidated")
+
+    monkeypatch.setattr(webhook_routes, "validate_public_http_url", _validate)
+
+    session_manager = _SessionManager()
+    seeded = _ChatSession(
+        "http://localhost:11434/v1/chat/completions", "local-model",
+        endpoint_id="ep-test-1", owner="alice",
+    )
+    session_manager.sessions["sid-configured"] = seeded
+
+    sync_chat = _sync_chat_endpoint(webhook_routes, session_manager)
+    body = types.SimpleNamespace(
+        message="hello",
+        model=None,
+        api_key=None,
+        base_url=None,
+        provider=None,
+        session="sid-configured",
+    )
+
+    response = await sync_chat(_Request(owner="alice"), body)
+
+    assert response["response"] == "mocked response"
+    assert response["model"] == "local-model"

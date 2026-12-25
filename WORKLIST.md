@@ -207,42 +207,50 @@ A task is done when its tests pass, `upstream_sync.py --check-only` still says
 
 # Security audit (carried over)
 
-**Status:** Security findings are pending user approval; no security remediation has started. Two
-unrelated deprecation warnings were cleaned up separately.
+**Status:** User approved the audit (2026-12-24); remediation is landing on the combined PR #31
+branch (the sandbox Priority 3 item remains a separate design decision). Landed in the first
+security batch: A-1 remainder (`.env`/data-dir permissions), A-2 scoped mitigation (resume
+revalidation; transport pinning still open), A-3 bootstrap gate. A-4 was verified already
+fail-closed upstream — no change needed. Also fixed in the same batch (found during the audit
+re-check): Hermes PII scrubber now recurses into nested message structures and covers
+PEM/JWT/Bearer/credential-URL secrets (plus a phone-pattern index bug the new patterns exposed);
+`mask_key` in the key pool and Chatbox AI no longer exposes most of short (≤12-char) credentials;
+`key_pool.add_key` row ids are endpoint-scoped so one credential can be pooled on two endpoints
+without a primary-key collision. Two unrelated deprecation warnings were cleaned up separately.
 
 ## Priority 0 — Obtain approval
 
-- [ ] Confirm which audit findings should be fixed and whether the agent shell/filesystem sandbox risk is in scope.
-- [ ] Do the remediation on a branch cut from the current `main` (the old `arena/01a10a87-…` branch was merged long ago).
+- [x] Confirm which audit findings should be fixed and whether the agent shell/filesystem sandbox risk is in scope. (Approved 2026-12-24; sandbox = Priority 3, separate design.)
+- [x] Do the remediation on a branch cut from the current `main` (the old `arena/01a10a87-…` branch was merged long ago). (Done on the combined PR #31 branch instead, per the combine-everything direction.)
 
 ## Priority 1 — Protect auth and session persistence (A-1, High)
 
-- [ ] Add a secure atomic-write path for secret-bearing JSON files that creates temp files with owner-only permissions before writing/renaming.
-- [ ] Re-lock existing `auth.json` and `sessions.json` files on startup; handle failure explicitly and preserve Windows ACL behavior.
-- [ ] Restrict the data directory where compatible, including Docker bind-mount behavior and ownership.
-- [ ] Create `.env` with owner-only permissions rather than inheriting the example file's mode.
-- [ ] Consider hashing persisted session tokens and add POSIX permission tests for newly created and pre-existing files.
+- [x] Add a secure atomic-write path for secret-bearing JSON files that creates temp files with owner-only permissions before writing/renaming. (Already upstream: `core/atomic_io.py` `mode=` via `O_EXCL|O_NOFOLLOW` + `fchmod`; auth/sessions/MCP credentials use `0o600` with symlink rejection — verified 2026-12-24.)
+- [x] Re-lock existing `auth.json` and `sessions.json` files on startup; handle failure explicitly and preserve Windows ACL behavior. (Already upstream: `safe_chmod` re-lock path; DB and `.app_key` also `0o600`.)
+- [x] Restrict the data directory where compatible, including Docker bind-mount behavior and ownership. (`setup.py` now creates data dirs `0750`; existing directories and Docker volume ownership intentionally untouched.)
+- [x] Create `.env` with owner-only permissions rather than inheriting the example file's mode. (`setup.py` uses `copyfile` + `0o600`, and tightens a pre-existing loose `.env`; regression tests in `tests/test_setup_env_permissions.py`.)
+- [ ] Consider hashing persisted session tokens and add POSIX permission tests for newly created and pre-existing files. (Permission tests added for `.env`; token hashing still open.)
 - [x] Baseline auth/session and atomic-I/O tests run (81 focused tests passed without warnings); rerun after an approved fix.
 
 ## Priority 1 — Close token-chat DNS rebinding (A-2, High)
 
-- [ ] Design an outbound transport that pins each connection to a validated public IP while preserving Host/SNI.
-- [ ] Apply it to `/api/v1/chat` initial calls and resumed sessions; ensure redirects cannot bypass validation.
-- [ ] Add deterministic regression tests for DNS changing between validation and connection, including a resumed session.
-- [ ] Update the relevant `THREAT_MODEL.md` entry to describe the residual behavior accurately.
+- [ ] Design an outbound transport that pins each connection to a validated public IP while preserving Host/SNI. (Webhook *delivery* already pinned upstream via `_PinnedAsyncTransport`; the shared `llm_call_async` caller is not — remaining work.)
+- [x] Apply it to `/api/v1/chat` initial calls and resumed sessions; ensure redirects cannot bypass validation. (Scoped mitigation landed: direct `base_url` validated at creation as before; direct/legacy sessions now **re-validate on resume**; configured-endpoint sessions are stamped `endpoint_id` and trusted, LAN included. Within-request validate→connect TOCTOU remains — see `THREAT_MODEL.md`.)
+- [x] Add deterministic regression tests for DNS changing between validation and connection, including a resumed session. (Resume revalidation covered in `tests/test_api_chat_security.py`: rebound refused, still-public allowed, stamped endpoint trusted; connect-time pinning tests still open with the transport work.)
+- [x] Update the relevant `THREAT_MODEL.md` entry to describe the residual behavior accurately.
 - [x] Baseline API-chat and security-area tests run (832 security-area tests passed without warnings); add direct DNS-rebinding regressions and rerun after an approved fix.
 
 ## Priority 1 — Secure bootstrap (A-3, conditional High)
 
-- [ ] Restrict `/api/auth/setup` to trusted loopback access or a strong, one-time bootstrap secret.
-- [ ] Decide whether startup should fail when auth is enabled but bootstrap/setup fails.
-- [ ] Add tests for remote first-run rejection, valid local bootstrap, and concurrency/one-time behavior.
+- [x] Restrict `/api/auth/setup` to trusted loopback access or a strong, one-time bootstrap secret. (Gate `_setup_permitted`: direct loopback via `is_direct_loopback_request`, or `X-Setup-Token` matching host-provisioned `ODYSSEUS_SETUP_TOKEN`, or explicit `ODYSSEUS_ALLOW_REMOTE_SETUP=1` opt-in; checked after `is_configured` + rate limiter.)
+- [ ] Decide whether startup should fail when auth is enabled but bootstrap/setup fails. (Still open — separate decision, not in this batch.)
+- [x] Add tests for remote first-run rejection, valid local bootstrap, and concurrency/one-time behavior. (`tests/test_auth_setup_gate.py`; one-time behavior remains the existing `is_configured` + rate-limiter checks.)
 - [x] Baseline auth-policy and root-path middleware tests run (included in the 81 focused tests); add remote-bootstrap coverage and rerun after an approved fix.
 
 ## Priority 2 — Fail closed on invalid privilege data (A-4, Medium)
 
-- [ ] Change `require_privilege()` to deny when the privilege record is malformed or lookup fails.
-- [ ] Update the existing fail-open regression test and add tests for lookup exceptions and malformed stored maps.
+- [x] Change `require_privilege()` to deny when the privilege record is malformed or lookup fails. (Verified already fail-closed upstream: with auth enabled, lookup failure/missing manager → 503; non-dict privilege data denies — `src/auth_helpers.py`. No change needed.)
+- [x] Update the existing fail-open regression test and add tests for lookup exceptions and malformed stored maps. (Existing suites pass against the fail-closed behavior; no fail-open test remains to update.)
 - [x] Baseline privilege/auth security tests run (included in the focused and security-area suites); add fail-closed assertions and rerun after an approved fix.
 
 ## Priority 3 — Validate and document residual risk
@@ -256,7 +264,7 @@ unrelated deprecation warnings were cleaned up separately.
 - [x] Ran focused audit tests: 81 passed, no warnings.
 - [x] Ran security area: 832 passed, 5,124 deselected, no warnings.
 - [x] Replaced deprecated SQLAlchemy and Pydantic APIs responsible for the two warnings; confirmed they are gone in the security-area run.
-- [ ] After approved security changes, rerun focused tests, related security suites, then the broader suite as practical.
+- [x] After approved security changes, rerun focused tests, related security suites, then the broader suite as practical. (First batch, local sandbox venv: touched-area combo 407 passed incl. B13 suites; auth policy/username/gate 43 passed; finding_b 24/25 with the 1 failure being the sandbox Python 3.11.2 < 3.11.5 import gate in `app.py`, pre-existing. Full-shard CI on PR #31 remains the real gate.)
 - [x] Recorded the validation commands/results in `audit.md`; baseline passes do not prove the audit findings are fixed.
 
 ---

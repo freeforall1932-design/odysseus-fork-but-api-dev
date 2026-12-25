@@ -275,6 +275,25 @@ def setup_webhook_routes(
             _sess_owner = getattr(sess, "owner", None)
             if not _caller_owns_session(_sess_owner, _tok_user):
                 raise HTTPException(404, "Session not found")
+            # SECURITY (audit A-2): sessions minted from a token-supplied
+            # direct base_url (Case 2) persist their endpoint_url; without
+            # a re-check, a hostname that resolved publicly at creation
+            # could later rebind (DNS flip) to LAN/metadata addresses and
+            # every resumed request would hit them. Sessions stamped with
+            # a configured endpoint_id (Case 3) are admin-trusted — LAN
+            # endpoints included — and skip this. Legacy sessions have no
+            # stamp: they revalidate once, and a configured-endpoint
+            # session that fails can simply be recreated fresh (Case 3
+            # stamps it from then on).
+            if not getattr(sess, "endpoint_id", None):
+                try:
+                    validate_public_http_url(sess.endpoint_url or "")
+                except ValueError:
+                    raise HTTPException(
+                        400,
+                        "Session endpoint no longer resolves to a public URL. "
+                        "Start a new chat without session_id.",
+                    )
 
         # --- Case 2: Direct API key + model (no pre-configured endpoint needed) ---
         if not sess and body.api_key:
@@ -367,6 +386,10 @@ def setup_webhook_routes(
             sess = session_manager.create_session(
                 session_id=sid, name="API Chat", endpoint_url=endpoint_url,
                 model=model, owner=token_owner,
+                # Stamp the configured endpoint so Case-1 resume trusts this
+                # session's URL (admin-configured, LAN allowed) instead of
+                # revalidating it as a token-supplied direct URL (audit A-2).
+                endpoint_id=str(ep.id),
             )
             if api_key:
                 sess.headers = build_headers(api_key, base_url)
