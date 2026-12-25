@@ -2547,27 +2547,71 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: Optional[f
         if provider == "mistral" and _supports_thinking(model):
             payload["reasoning_effort"] = _MISTRAL_REASONING_EFFORT
         _apply_explicit_nonstream_reasoning_effort(payload, reasoning_effort)
-    try:
-        note_model_activity(target_url, model)
-        r = httpx_post_kimi_aware(target_url, h, json=payload, timeout=timeout)
-    except Exception as e:
-        raise HTTPException(502, f"POST {target_url} failed: {e}")
-    if not r.is_success:
-        raise HTTPException(502, f"Upstream {target_url} -> {r.status_code}: {r.text}")
-    data = r.json()
-    try:
-        if provider == "anthropic":
-            response = _parse_anthropic_response(data)
-        elif provider == "ollama":
-            response = _parse_ollama_response(data)
-        else:
-            response = _nonstream_openai_response_text(
-                data["choices"][0]["message"], thinking_mode
+    # Same retry/rotation loop as ``llm_call_async`` (B7): a key-scoped
+    # failure (429/quota/auth...) hands the request to the next pooled
+    # credential instead of dying, and transient statuses retry the same
+    # key. The raised errors keep this function's long-standing contract:
+    # HTTP failures surface as 502 carrying the upstream status/body,
+    # connection failures as 502 "POST ... failed".
+    tried_keys: List[str] = []
+    attempt = 0
+    while attempt < LLMConfig.MAX_RETRIES:
+        attempt += 1
+        try:
+            note_model_activity(target_url, model)
+            r = httpx_post_kimi_aware(target_url, h, json=payload, timeout=timeout)
+        except Exception as e:
+            raise HTTPException(502, f"POST {target_url} failed: {e}")
+        if not r.is_success:
+            logger.warning(
+                f"LLM sync call to {target_url} failed (attempt {attempt}): "
+                f"HTTP {r.status_code} {_format_upstream_error(r.status_code, r.text, target_url)}"
             )
-        _set_cached_response(cache_key, response)
-        return response
-    except Exception:
-        raise HTTPException(502, f"Unexpected schema from {target_url}: {str(data)[:400]}")
+            rotated = _rotate_nonstream_key(h, target_url, r, tried_keys)
+            if rotated is not None and attempt < LLMConfig.MAX_RETRIES:
+                h = rotated
+                continue
+            if r.status_code in (429, 502, 503, 504) and attempt < LLMConfig.MAX_RETRIES:
+                time.sleep(LLMConfig.RETRY_DELAY)
+                continue
+            raise HTTPException(502, f"Upstream {target_url} -> {r.status_code}: {r.text}")
+        data = r.json()
+        if isinstance(data, dict) and data.get("error"):
+            provider_error = data["error"]
+            status = _provider_stream_error_status(provider_error, default=400)
+            if isinstance(provider_error, dict):
+                detail = provider_error.get("message") or provider_error.get("type") or str(provider_error)
+                rotation_body = " ".join(
+                    str(provider_error.get(k) or "") for k in ("message", "type", "code")
+                )
+            else:
+                detail = str(provider_error)
+                rotation_body = detail
+            # 200-with-error-body is a failed key, not a schema surprise:
+            # account for it and rotate like the HTTP-status path (B8/B7).
+            _note_key_failure(h, target_url, status, detail)
+            rotated = _rotate_nonstream_key(
+                h, target_url, r, tried_keys,
+                status_override=status, body_override=rotation_body,
+            )
+            if rotated is not None and attempt < LLMConfig.MAX_RETRIES:
+                h = rotated
+                continue
+            raise HTTPException(502, f"Unexpected schema from {target_url}: {str(data)[:400]}")
+        _note_key_success(h, target_url)
+        try:
+            if provider == "anthropic":
+                response = _parse_anthropic_response(data)
+            elif provider == "ollama":
+                response = _parse_ollama_response(data)
+            else:
+                response = _nonstream_openai_response_text(
+                    data["choices"][0]["message"], thinking_mode
+                )
+            _set_cached_response(cache_key, response)
+            return response
+        except Exception:
+            raise HTTPException(502, f"Unexpected schema from {target_url}: {str(data)[:400]}")
 
 
 def _candidate_is_configured(candidate) -> bool:

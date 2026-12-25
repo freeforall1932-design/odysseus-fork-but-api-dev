@@ -95,9 +95,9 @@ The litellm pin question is resolved in `docs/LITELLM_PIN_RESEARCH.md` (shipped 
 **B6 — Which key served the turn** · S (optional) — done
 - [x] Include the masked key id in the existing usage event so the pool card and the message meta agree. (`_annotate_usage_key` adds `key_masked` via `key_pool.mask_key` to all four stream usage yields when the request carried a credential; absent otherwise. Display in message meta is a frontend follow-up.)
 
-**B7 — Rotate in the sync `llm_call`** · S
-- [ ] The sync path (`llm_call`, `llm_call_with_fallback`) has no pool hook: a scheduled job that uses it still dies on a 429. Either route it through `llm_call_async` or wrap it in the same retry loop.
-- [ ] Tests mirroring the async ones.
+**B7 — Rotate in the sync `llm_call`** · S — done
+- [x] The sync path (`llm_call`, `llm_call_with_fallback`) has no pool hook: a scheduled job that uses it still dies on a 429. Either route it through `llm_call_async` or wrap it in the same retry loop. (Done: wrapped in the same retry/rotation loop — routing through async would have broken the sync tests' `httpx.post` stubbing and the 502 exception contract, both preserved. Host-dead marking and pacing remain async-only.)
+- [x] Tests mirroring the async ones. (`tests/test_llm_core_sync_rotation.py`)
 
 **B8 — `200 + {"error": ...}` responses** · S (accounting fixed, rotation pending) — done
 - [x] Accounting: the key is no longer marked successful when the body carries an error (`_note_key_failure`).
