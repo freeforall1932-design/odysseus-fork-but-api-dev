@@ -245,8 +245,13 @@ def _install_sync_chat_stubs(monkeypatch):
             self.role = role
             self.content = content
 
-    async def _llm_call_async(endpoint_url, model, messages, headers=None, timeout=None):
+    _llm_calls = []
+
+    async def _llm_call_async(endpoint_url, model, messages, headers=None, timeout=None, block_private=False):
+        _llm_calls.append({"endpoint_url": endpoint_url, "block_private": block_private})
         return "mocked response"
+
+    _llm_call_async.calls = _llm_calls
 
     endpoint_resolver = types.ModuleType("src.endpoint_resolver")
     endpoint_resolver.normalize_base = lambda url: (url or "").strip().rstrip("/")
@@ -523,3 +528,42 @@ async def test_api_chat_resume_trusts_stamped_configured_endpoint(monkeypatch):
 
     assert response["response"] == "mocked response"
     assert response["model"] == "local-model"
+    # Stamped (admin-configured) sessions keep the operator endpoint policy:
+    # the strict public-only client must not be forced on LAN endpoints.
+    assert sys.modules["src.llm_core"].llm_call_async.calls[-1]["block_private"] is False
+
+
+@pytest.mark.asyncio
+async def test_api_chat_direct_session_uses_block_private_client(monkeypatch):
+    # Audit A-2 connect-time pinning: a token-supplied direct session (no
+    # endpoint_id stamp) must dispatch through the strict public-only
+    # client, so a DNS flip to a LAN/loopback address between validation
+    # and connect is refused by the transport, not dialed.
+    webhook_routes = _load_webhook_routes_for_test(monkeypatch)
+    _install_sync_chat_stubs(monkeypatch)
+
+    monkeypatch.setattr(
+        webhook_routes, "validate_public_http_url", lambda url, *, max_length=2048: url
+    )
+
+    session_manager = _SessionManager()
+    seeded = _ChatSession(
+        "https://api.example.com/v1/chat/completions", "direct-model",
+        endpoint_id=None, owner="alice",
+    )
+    session_manager.sessions["sid-direct"] = seeded
+
+    sync_chat = _sync_chat_endpoint(webhook_routes, session_manager)
+    body = types.SimpleNamespace(
+        message="hello",
+        model=None,
+        api_key=None,
+        base_url=None,
+        provider=None,
+        session="sid-direct",
+    )
+
+    response = await sync_chat(_Request(owner="alice"), body)
+
+    assert response["response"] == "mocked response"
+    assert sys.modules["src.llm_core"].llm_call_async.calls[-1]["block_private"] is True
