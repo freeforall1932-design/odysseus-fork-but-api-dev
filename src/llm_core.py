@@ -698,6 +698,43 @@ def _get_http_client() -> httpx.AsyncClient:
         )
     return _http_client
 
+
+# Strict-policy client for caller-supplied public URLs (e.g. token-chat direct
+# base_url, audit A-2): same DNS-pinned transport, but the connect-time
+# backend classifies with block_private=True, so a hostname that rebinds to a
+# LAN/loopback address between validate_public_http_url() and connect is
+# refused at connect time instead of being dialed. The shared client above
+# keeps the operator-configured MODELENDPOINT_BLOCK_PRIVATE_IPS policy so
+# admin-configured LAN model endpoints keep working.
+_http_client_block_private: Optional[httpx.AsyncClient] = None
+
+
+def _get_http_client_block_private() -> httpx.AsyncClient:
+    """Return the process-wide AsyncClient for public-only destinations."""
+    global _http_client_block_private
+    if _http_client_block_private is None or _http_client_block_private.is_closed:
+        from src.tls_overrides import llm_verify
+        from src.url_safety import SafeAsyncTransport
+
+        _http_client_block_private = httpx.AsyncClient(
+            transport=SafeAsyncTransport(
+                block_private=True,
+                verify=llm_verify(),
+                limits=_http_limits,
+            ),
+            trust_env=False,
+            follow_redirects=False,
+        )
+    return _http_client_block_private
+
+
+def _http_client_for(block_private: bool) -> httpx.AsyncClient:
+    """Shared client, or the strict public-only client when requested."""
+    if block_private:
+        return _get_http_client_block_private()
+    return _get_http_client()
+
+
 def _get_cached_response(cache_key: str) -> Optional[str]:
     """Get cached response if it exists."""
     return _response_cache.get(cache_key)
@@ -2962,8 +2999,15 @@ async def llm_call_async(
     return_model_metadata: bool = False,
     thinking_mode: Optional[str] = None,
     reasoning_effort: Optional[str] = None,
+    block_private: bool = False,
 ) -> str | tuple[str, str]:
-    """Asynchronous LLM call using httpx with connection pooling, timeout, retry logic, and performance logging."""
+    """Asynchronous LLM call using httpx with connection pooling, timeout, retry logic, and performance logging.
+
+    ``block_private=True`` routes via the strict public-only client (see
+    ``_get_http_client_block_private``); use it for caller-supplied URLs that
+    must never resolve to LAN/loopback space at connect time. The default
+    keeps the operator-configured endpoint policy for trusted endpoints.
+    """
     temperature = model_customization.resolve_temperature(url, model, temperature)
     provider = _detect_provider(url)
     messages_copy = _sanitize_llm_messages(messages)
@@ -3028,6 +3072,7 @@ async def llm_call_async(
             workload=workload,
             thinking_mode=thinking_mode,
             reasoning_effort=reasoning_effort,
+            block_private=block_private,
         ):
             event_is_error = False
             for line in str(chunk).splitlines():
@@ -3150,7 +3195,7 @@ async def llm_call_async(
         try:
             async with _local_model_slot(target_url, model, workload):
                 note_model_activity(target_url, model)
-                client = _get_http_client()
+                client = _http_client_for(block_private)
                 r = await httpx_post_kimi_aware_async(client, target_url, h, json=payload, timeout=call_timeout)
             duration = time.time() - start
             if not r.is_success:
@@ -3357,7 +3402,8 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: Op
                      timeout: int = LLMConfig.STREAM_TIMEOUT, prompt_type: Optional[str] = None,
                      tools: Optional[List[Dict]] = None, session_id: Optional[str] = None,
                      tool_choice_none: bool = False, workload: str = "foreground",
-                     thinking_mode: Optional[str] = None, reasoning_effort: Optional[str] = None):
+                     thinking_mode: Optional[str] = None, reasoning_effort: Optional[str] = None,
+                     block_private: bool = False):
     """Stream one completion, rotating the API key when the provider rejects it.
 
     Two cases, both invisible when they work:
@@ -3448,6 +3494,7 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: Op
                 tool_choice_none=tool_choice_none,
                 thinking_mode=thinking_mode,
                 reasoning_effort=reasoning_effort,
+                block_private=block_private,
             ):
                 status, message = _stream_error_payload(chunk)
                 if status is not None:
@@ -3624,6 +3671,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                             tools: Optional[List[Dict]] = None, session_id: Optional[str] = None,
                             tool_choice_none: bool = False, thinking_mode: Optional[str] = None,
                             reasoning_effort: Optional[str] = None,
+                            block_private: bool = False,
                             _retry_silent_local: bool = True):
     """Stream LLM responses with improved error handling.
 
@@ -3742,7 +3790,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
         _responses_actual_model = ""
         _responses_model_announced = False
         try:
-            client = _get_http_client()
+            client = _http_client_for(block_private)
             async with client.stream('POST', target_url, json=payload, headers=h, timeout=stream_timeout) as r:
                 _clear_host_dead(target_url)
                 if r.status_code != 200:
@@ -3864,7 +3912,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
         _ollama_actual_model = ""
         _ollama_model_announced = False
         try:
-            client = _get_http_client()
+            client = _http_client_for(block_private)
             async with client.stream('POST', target_url, json=payload, headers=h, timeout=stream_timeout) as r:
                 _clear_host_dead(target_url)
                 if r.status_code != 200:
@@ -3964,7 +4012,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
         _anth_block_idx = -1
         _anth_block_type = ""
         try:
-            client = _get_http_client()
+            client = _http_client_for(block_private)
             async with client.stream('POST', target_url, json=payload, headers=h, timeout=stream_timeout) as r:
                 _clear_host_dead(target_url)
                 if r.status_code != 200:
@@ -4148,7 +4196,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
         return events
 
     try:
-        client = _get_http_client()
+        client = _http_client_for(block_private)
         h = await apply_kimi_code_headers_async(client, h, target_url)
         async with client.stream('POST', target_url, json=payload, headers=h, timeout=stream_timeout) as r:
             _clear_host_dead(target_url)
@@ -4558,6 +4606,7 @@ async def _stream_llm_inner(url: str, model: str, messages: List[Dict], temperat
                 session_id=None,
                 tool_choice_none=tool_choice_none,
                 thinking_mode=thinking_mode,
+                block_private=block_private,
                 _retry_silent_local=False,
             ):
                 yield retry_chunk

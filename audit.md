@@ -1,9 +1,31 @@
 # Odysseus Codebase Audit
 
-**Status:** Findings are open and pending approval. No security fixes have been applied.
+**Status:** Historical review (2026-10-05). Findings below are superseded by the
+status update immediately following this header; live tracking is in `WORKLIST.md`
+(Priority 0–3). Do not treat the original finding text as current state.
 **Review date:** 2026-10-05
 **Branch:** `arena/01a10a87-odysseus-fork-but-api-dev`
 **Scope:** Targeted source review of auth/session persistence, first-run setup, token-based chat/SSRF, and feature privilege checks. This is not a penetration test or a claim of exhaustive review.
+
+## Status update — 2026-12-25
+
+- **A-1 (file modes):** Fixed. Secret-bearing JSON is written atomically with
+  `mode=0o600` + symlink rejection (`core/atomic_io.py`, `core/auth.py:634,752`),
+  existing files are re-locked at startup, and `setup.py` creates `.env` owner-only.
+  Still open: hashing persisted session tokens (they remain cleartext keys in
+  `sessions.json`, now behind `0o600`).
+- **A-2 (DNS rebinding):** Mitigated, connect-time pinning landed for the async
+  path. Direct token sessions revalidate on resume, and dispatch via
+  `llm_call_async(block_private=True)` (`routes/webhook/webhook_routes.py`), whose
+  strict DNS-pinned client refuses LAN/loopback at dial time. See `THREAT_MODEL.md`
+  item 2 for the remaining synchronous-path residual.
+- **A-3 (remote bootstrap):** Fixed. `/api/auth/setup` is gated to direct loopback,
+  a provisioning `ODYSSEUS_SETUP_TOKEN`, or explicit `ODYSSEUS_ALLOW_REMOTE_SETUP=1`
+  (`routes/auth_routes.py:125-153`). Still open: whether startup should fail when
+  auth is enabled but bootstrap/setup did not complete.
+- **A-4 (fail-open privileges):** Fixed. `require_privilege()` fails closed with
+  auth enabled (503 on lookup failure/missing manager, deny on malformed/non-dict
+  records) — `src/auth_helpers.py:188-227`.
 
 ## Findings
 
@@ -56,3 +78,6 @@
 - **Whitespace check:** `git diff --check` clean.
 
 The passing suites validate the current code but do not invalidate the audit findings. They do not establish safe session-file permissions or close the DNS-rebinding, remote-bootstrap, or fail-open privilege gaps. Security findings remain open pending approval; no security remediation has been applied.
+
+*(Superseded by the 2026-12-25 status update at the top of this file: A-1/A-3/A-4
+are fixed in code and A-2's connect-time pinning has landed on the async path.)*

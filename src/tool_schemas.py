@@ -2003,7 +2003,9 @@ FUNCTION_TOOL_SCHEMAS = [
 ]
 
 if os.getenv("ODYSSEUS_PRIVATE_BROWSER_LEGACY", "0").strip().lower() not in {"", "0", "false", "no", "off"}:
-    # Restored pre-Wave-3 private_browser (see src.tool_execution._legacy_private_browser).
+    # Restored pre-Wave-3 private_browser schema. Execution stays unsupported
+    # under the runtime authority gate in src.tool_execution (the legacy
+    # prewave3 transport was deleted as unreachable dead code).
     from src.private_browser_legacy_schema import PRIVATE_BROWSER_SCHEMA as _PB_LEGACY
 
     FUNCTION_TOOL_SCHEMAS[:] = [
