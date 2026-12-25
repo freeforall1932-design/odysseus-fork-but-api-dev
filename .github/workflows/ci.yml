@@ -139,12 +139,6 @@ jobs:
     # The slowest healthy shard takes ~15 min. Without a cap a stuck step runs
     # until GitHub's 6 h default; with one it is a red shard you can re-run.
     timeout-minutes: 30
-    # TEMPORARY DIAGNOSTIC (owner-approved 2026-12-24): pull-requests: write
-    # lets the baseline-regen step below post the re-recorded CSS baseline
-    # as a PR comment. Remove with that step.
-    permissions:
-      contents: read
-      pull-requests: write
     env:
       APT_PACKAGES: ffmpeg bubblewrap ca-certificates
     # Make Python test validation authoritative for the configured scope.
@@ -398,69 +392,6 @@ jobs:
           scripts/test-isolated python -m pytest -q -rs --durations=25 --shard "$PYTEST_SHARD" \
             --junitxml="$RUNNER_TEMP/pytest-report.xml" \
             -o junit_duration_report=total
-
-      # TEMPORARY DIAGNOSTIC (owner-approved 2026-12-24): republish failed
-      # test names as check-run annotations. The Arena sandbox cannot fetch
-      # Actions logs/artifacts (egress allowlist), but annotations are
-      # readable via api.github.com. Remove this step once the shard
-      # failures are identified (see B14 notes in WORKLIST.md).
-      - name: Publish failed tests as annotations (temporary)
-        if: always() && steps.docs-check.outputs.docs_only != 'true'
-        env:
-          REPORT: ${{ runner.temp }}/pytest-report.xml
-        run: |
-          if [ ! -f "$REPORT" ]; then
-            echo "No JUnit report at $REPORT; skipping."
-            exit 0
-          fi
-          python3 - <<'PY'
-          import os
-          import xml.etree.ElementTree as ET
-
-          def esc(text):
-              return (
-                  text.replace("%", "%25")
-                  .replace("\r", "%0D")
-                  .replace("\n", "%0A")
-              )
-
-          try:
-              root = ET.parse(os.environ["REPORT"]).getroot()
-          except Exception as exc:
-              print(f"::error title=Temporary diagnostic::unreadable JUnit report: {esc(str(exc))}")
-              raise SystemExit(0)
-
-          failed = []
-          for case in root.iter("testcase"):
-              for child in case:
-                  if child.tag in ("failure", "error"):
-                      name = f"{case.get('classname')}::{case.get('name')}"
-                      failed.append(name)
-                      text = esc((child.text or "").strip())
-                      detail = (
-                          text[:1000] + "%0A...[truncated]...%0A" + text[-1500:]
-                          if len(text) > 2600
-                          else text
-                      )
-                      print(f"::error title=Failed test (temporary diagnostic)::{esc(name)}%0A{detail}")
-                      break
-          summary = esc(", ".join(failed))[:3000]
-          print(f"::error title=Shard failures (temporary diagnostic)::count={len(failed)} {summary}")
-          PY
-
-      # TEMPORARY DIAGNOSTIC (owner-approved 2026-12-24): re-record the CSS
-      # snapshot baseline in shard 5's browser environment and publish it as
-      # a PR comment (the sandbox cannot download artifacts/logs, but PR
-      # comments are readable via api.github.com). Remove with the
-      # pull-requests: write permission above once the baseline is landed.
-      - name: Publish regenerated CSS baseline (temporary)
-        if: ${{ always() && matrix.shard == '5/6' && steps.docs-check.outputs.docs_only != 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          python3 scripts/css_snapshot.py --write-baseline
-          gh pr comment "${{ github.event.pull_request.number }}" --body-file tests/css_snapshot/baseline.json
 
       - name: Record shard metadata sidecar
         if: always() && steps.docs-check.outputs.docs_only != 'true'
