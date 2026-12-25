@@ -139,6 +139,12 @@ jobs:
     # The slowest healthy shard takes ~15 min. Without a cap a stuck step runs
     # until GitHub's 6 h default; with one it is a red shard you can re-run.
     timeout-minutes: 30
+    # TEMPORARY DIAGNOSTIC (owner-approved 2026-12-24): pull-requests: write
+    # lets the baseline-regen step below post the re-recorded CSS baseline
+    # as a PR comment. Remove with that step.
+    permissions:
+      contents: read
+      pull-requests: write
     env:
       APT_PACKAGES: ffmpeg bubblewrap ca-certificates
     # Make Python test validation authoritative for the configured scope.
@@ -430,12 +436,31 @@ jobs:
                   if child.tag in ("failure", "error"):
                       name = f"{case.get('classname')}::{case.get('name')}"
                       failed.append(name)
-                      detail = esc((child.text or "").strip())[:1500]
+                      text = esc((child.text or "").strip())
+                      detail = (
+                          text[:1000] + "%0A...[truncated]...%0A" + text[-1500:]
+                          if len(text) > 2600
+                          else text
+                      )
                       print(f"::error title=Failed test (temporary diagnostic)::{esc(name)}%0A{detail}")
                       break
           summary = esc(", ".join(failed))[:3000]
           print(f"::error title=Shard failures (temporary diagnostic)::count={len(failed)} {summary}")
           PY
+
+      # TEMPORARY DIAGNOSTIC (owner-approved 2026-12-24): re-record the CSS
+      # snapshot baseline in shard 5's browser environment and publish it as
+      # a PR comment (the sandbox cannot download artifacts/logs, but PR
+      # comments are readable via api.github.com). Remove with the
+      # pull-requests: write permission above once the baseline is landed.
+      - name: Publish regenerated CSS baseline (temporary)
+        if: ${{ always() && matrix.shard == '5/6' && steps.docs-check.outputs.docs_only != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 scripts/css_snapshot.py --write-baseline
+          gh pr comment "${{ github.event.pull_request.number }}" --body-file tests/css_snapshot/baseline.json
 
       - name: Record shard metadata sidecar
         if: always() && steps.docs-check.outputs.docs_only != 'true'
