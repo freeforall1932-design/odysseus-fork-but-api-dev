@@ -1315,6 +1315,7 @@ import { invalidateSettings } from './appConfig.js';
     if (!roleEl) return;
     opts = opts || {};
     const tsSpan = roleEl.querySelector('.role-timestamp');
+    const resumedSpan = roleEl.querySelector('.key-resumed-marker');
     const req = requestedModel || actualModel || '';
     const actual = actualModel || requestedModel || '';
     let label = _modelRouteLabel(
@@ -1342,6 +1343,21 @@ import { invalidateSettings } from './appConfig.js';
       roleEl.removeAttribute('title');
     }
     if (tsSpan) roleEl.appendChild(tsSpan);
+    if (resumedSpan) roleEl.appendChild(resumedSpan);
+  }
+
+  // B5: key rotation mid-turn leaves a subtle trace in the role line so the
+  // user can see the turn continued/retried on another credential. The span
+  // is preserved across label rewrites by _setRoleModelLabel (like the
+  // timestamp); idempotent per message.
+  function _markKeyResumed(holderEl, continued) {
+    if (!holderEl) return;
+    const roleEl = holderEl.querySelector('.role');
+    if (!roleEl || roleEl.querySelector('.key-resumed-marker')) return;
+    const marker = document.createElement('span');
+    marker.className = 'key-resumed-marker';
+    marker.textContent = continued ? ' · continued on another key' : ' · retried on another key';
+    roleEl.appendChild(marker);
   }
 
   function _bestKnownStreamModel(routeSnapshot) {
@@ -4860,6 +4876,10 @@ import { invalidateSettings } from './appConfig.js';
                     }
                   }
                 }
+              } else if (json.type === 'resumed') {
+                // Key rotation served the rest of this turn on another
+                // credential (B5) — a subtle trace in the role line.
+                _markKeyResumed(holder, json.continued);
               } else if (json.type === 'rounds_exhausted') {
                 // The agent hit the per-turn step limit while still working.
                 // Offer a Continue button instead of stalling silently.
@@ -6938,6 +6958,9 @@ import { invalidateSettings } from './appConfig.js';
               _shortModel(json.answered_by || ''),
               6000,
             );
+          } else if (json.type === 'resumed') {
+            rich = true;
+            _markKeyResumed(holder, json.continued);
           } else if (json.type === 'model_actual') {
             rich = true;
             const modelHolder = applyModelRouteEventState(json, holder, null, meta && meta.model);

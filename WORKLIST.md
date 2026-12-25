@@ -89,8 +89,8 @@ The litellm pin question is resolved in `docs/LITELLM_PIN_RESEARCH.md` (shipped 
 - [ ] Must never change latency for endpoints that support prefill.
 - [ ] Tests: buffered path emits in order, flush on completion, no duplication after a restart.
 
-**B5 — Continuation visibility** · S (optional)
-- [ ] Emit a lightweight `data: {"type": "resumed"}` event and show a subtle "continued on another key" marker in the message meta, so the user can see rotation happened without it interrupting the text.
+**B5 — Continuation visibility** · S (optional) — done
+- [x] Emit a lightweight `data: {"type": "resumed"}` event and show a subtle "continued on another key" marker in the message meta, so the user can see rotation happened without it interrupting the text. (`stream_llm` emits `{"type": "resumed", "continued": bool}` once after any rotation — provider-error resume/restart or pace-cap; both chat stream consumers append a subtle role-line marker that survives label rewrites. SW precache stamps bumped accordingly.)
 
 **B6 — Which key served the turn** · S (optional) — done
 - [x] Include the masked key id in the existing usage event so the pool card and the message meta agree. (`_annotate_usage_key` adds `key_masked` via `key_pool.mask_key` to all four stream usage yields when the request carried a credential; absent otherwise. Display in message meta is a frontend follow-up.)

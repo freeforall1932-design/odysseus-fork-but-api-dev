@@ -3336,9 +3336,17 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: Op
     tool_emitted = False
     continuations = 0
     max_continuations = 3
+    # B5: a rotation (provider error or local pace cap) happened on the last
+    # iteration; tell the UI once, at the top of the next one, so the user
+    # can see the turn continued on another key without interrupting text.
+    rotation_pending = False
+    rotation_continued = False
 
     while True:
         rotated = False
+        if rotation_pending:
+            rotation_pending = False
+            yield f'data: {json.dumps({"type": "resumed", "continued": rotation_continued})}\n\n'
         try:
             await _pace_dispatch(target_url, active_headers, model, workload)
         except HTTPException as pace_exc:
@@ -3354,6 +3362,8 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: Op
             if rotated_headers is None:
                 raise
             active_headers = rotated_headers
+            rotation_pending = True
+            rotation_continued = bool(partial_text)
             continue
         async with _local_model_slot(target_url, model, workload):
             from src.agent_runtime.authority import active_request_authority
@@ -3394,6 +3404,8 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: Op
                         if rotated_headers is not None:
                             active_headers = rotated_headers
                             rotated = True
+                            rotation_pending = True
+                            rotation_continued = can_resume
                             if can_resume:
                                 continuations += 1
                                 call_messages = _continuation_messages(messages, partial_text)

@@ -2204,6 +2204,12 @@ body.bg-pattern-ascii-fireflies {
     .msg .role.has-logo::before { display: none; }
     .role-provider-logo { display: inline-flex; align-items: center; flex-shrink: 0; }
     .role-provider-logo svg { width: 12px; height: 12px; }
+    .msg .role .key-resumed-marker {
+      font-weight: 400;
+      font-style: italic;
+      opacity: 0.65;
+      white-space: nowrap;
+    }
     .msg-user .role {
       color: color-mix(in srgb, var(--fg) 60%, transparent);
     }

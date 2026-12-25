@@ -7,7 +7,7 @@
 //   - Other static assets (images/fonts/libs): cache-first with bg refresh.
 //   - API / non-GET: never cached.
 // Bump CACHE_NAME when the precache list, precached assets or SW logic changes.
-const CACHE_NAME = 'odysseus-v1202-pr40-editor-precache';
+const CACHE_NAME = 'odysseus-v1203-pr40-editor-precache';
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them
 // gives offline math fallback glyphs instead of proper typesetting.
@@ -42,7 +42,7 @@ const PRECACHE = [
   '/static/js/compare/sse.js',
   '/',
   '/static/css/00-tokens.css?v=20261117settingssearch1',
-  '/static/css/01-agent-chat.css?v=20261117settingssearch1',
+  '/static/css/01-agent-chat.css?v=20261224keyresumed1',
   '/static/css/02-compare.css?v=20261117settingssearch1',
   '/static/css/03-agent-chat.css?v=20261117settingssearch1',
   '/static/css/04-memory.css?v=20261117settingssearch1',
@@ -159,7 +159,7 @@ const PRECACHE = [
   '/static/js/chatRenderer.js?v=20260914metricssummary1',
   '/static/js/codeRunner.js?v=20260831richtexttools91',
   '/static/js/chatStream.js?v=20261026devsync1',
-  '/static/js/chat.js?v=20260917toolttft1',
+  '/static/js/chat.js?v=20261224keyresumed1',
   '/static/js/cookbook.js',
   '/static/js/cookbookModelDirectories.js',
   '/static/js/cookbookSchedule.js',
