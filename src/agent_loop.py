@@ -14489,6 +14489,7 @@ def _build_system_prompt(
     client_runtime_context: Optional[Dict[str, Any]] = None,
     preserve_conversation: bool = False,
     delegated_credential: bool = False,
+    history_session=None,
 ) -> List[Dict]:
     """Build agent system prompt, inject MCP/document context, merge consecutive system msgs."""
     global _cached_base_prompt, _cached_base_prompt_key
@@ -17341,7 +17342,6 @@ def _web_search_query_drops_user_terms(user_text: str, query: str) -> bool:
     if len(anchors) <= 5:
         return True
     return len(missing) / max(len(anchors), 1) >= 0.35
-    return ""
 
 
 def _web_search_query_has_topic(text: str) -> bool:
@@ -17638,7 +17638,6 @@ def _weather_tool_relevant(messages: List[Dict], latest: str) -> bool:
         # user message has been omitted from a compacted message window.
         break
     return _looks_like_contextual_weather_status_followup(messages, latest)
-    return False
 
 
 def _web_search_assistant_context_text(messages: List[Dict], last_user: str) -> str:
@@ -24694,6 +24693,7 @@ async def stream_agent_loop(
                 compact=prompt_compact,
                 owner=owner,
                 delegated_credential=delegated_credential,
+                history_session=history_session,
                 suppress_local_context=guide_only,
                 suppress_skills=(
                     _session_skills_disabled

@@ -4663,37 +4663,6 @@ def immediately_established_family(message: str, history: Iterable) -> str | Non
     return None
 
 
-def recently_read_gallery(history: Iterable, *, user_turns: int = 6) -> bool:
-    """Whether a recent successful app_api call established gallery context."""
-    turns = 0
-    for row in reversed(tuple(history)):
-        role = row.get("role") if isinstance(row, dict) else getattr(row, "role", "")
-        if role == "user":
-            turns += 1
-            if turns > user_turns:
-                break
-        metadata = row.get("metadata") if isinstance(row, dict) else getattr(row, "metadata", None)
-        if isinstance(metadata, str):
-            try:
-                metadata = json.loads(metadata)
-            except (TypeError, json.JSONDecodeError):
-                metadata = {}
-        for event in reversed((metadata or {}).get("tool_events") or []):
-            if event.get("error") is True or event.get("exit_code") not in (None, 0):
-                continue
-            if canonical_tool(event.get("tool", "")) != "app_api":
-                continue
-            command = event.get("command") or {}
-            if isinstance(command, str):
-                try:
-                    command = json.loads(command)
-                except (TypeError, json.JSONDecodeError):
-                    command = {}
-            if str((command or {}).get("path") or "").split("?", 1)[0] == "/api/gallery/library":
-                return True
-    return False
-
-
 def recently_read_gallery(history: Iterable, *, user_turns: int = 4) -> bool:
     """Whether recent successful typed evidence came from the owned gallery."""
     turns = 0

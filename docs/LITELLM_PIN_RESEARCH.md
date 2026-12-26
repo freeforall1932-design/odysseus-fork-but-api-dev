@@ -100,6 +100,14 @@ That split is Track E1 in `WORKLIST.md` — **the first half has shipped**: ever
 `optional_pre_call_checks=["enforce_model_rate_limits"]` and `num_retries=0`, and
 `GET /api/hermes/status` reports it under `hard_limits`. The pacer keeps the min-interval.
 
+**A second LiteLLM, outside this repo.** The owner is standing up a standalone LiteLLM proxy
+on Oracle Cloud Always Free for a customer-service backend and a 400-entity NPC simulation
+(`docs/ORACLE_A1_LITELLM_GATEWAY.md`, Track F). It runs LiteLLM *without* the app's pacer in
+front of it, so the layering above inverts there: LiteLLM's own limit handling is the only
+thing enforcing the caps, and `enforce_model_rate_limits` becomes load-bearing rather than
+belt-and-braces. Its captured image tag `v1.108.35` sits **above** the `1.100.4` floor but
+**below** the tested `1.113.4` — see Track F1 for the pin decision before it is deployed.
+
 ---
 [1–5] The advisory/incident sources are summarised in `docs/REFERENCE_PROJECTS.md` and were
 read on 2026-12-14: docs.litellm.ai/blog/security-update-march-2026,

@@ -2497,7 +2497,8 @@ def llm_call(url: str, model: str, messages: List[Dict], temperature: Optional[f
              max_tokens: int = LLMConfig.DEFAULT_MAX_TOKENS, headers: Optional[Dict] = None,
              timeout: int = LLMConfig.DEFAULT_TIMEOUT, prompt_type: Optional[str] = None,
              thinking_mode: Optional[str] = None,
-             reasoning_effort: Optional[str] = None) -> str:
+             reasoning_effort: Optional[str] = None,
+             workload: str = "foreground") -> str:
     """Synchronous LLM call with optional prompt type enhancement."""
     temperature = model_customization.resolve_temperature(url, model, temperature)
     h = _provider_headers(_detect_provider(url))
