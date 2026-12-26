@@ -91,43 +91,6 @@ async def _cancel_host_shell_bridge_request(
         pass
 
 
-def find_bash() -> Optional[str]:
-    """Find a real Bash executable for native Windows agent runs."""
-    candidates = [
-        shutil.which("bash"),
-        r"C:\Program Files\Git\bin\bash.exe",
-        r"C:\Program Files (x86)\Git\bin\bash.exe",
-    ]
-    return next((path for path in candidates if path and os.path.isfile(path)), None)
-
-
-async def _create_bash_subprocess(
-    command: str,
-    *,
-    cwd: Optional[str] = None,
-    env: Optional[dict] = None,
-):
-    """Create Bash structurally, avoiding cmd.exe and stray Windows tmux."""
-    if IS_WINDOWS:
-        bash = find_bash()
-        if not bash:
-            raise RuntimeError(
-                "Git Bash is required for the Bash tool on Windows; install Git for Windows."
-            )
-        return await asyncio.create_subprocess_exec(
-            bash,
-            "-c",
-            str(command or ""),
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-            cwd=cwd,
-        )
-    kwargs = {"cwd": cwd} if cwd is not None else {}
-    return await asyncio.create_subprocess_shell(command, **kwargs)
-
-
 def _host_shell_requires_detach(command: str) -> bool:
     """Recognize commands that must not block an interactive agent turn.
 
