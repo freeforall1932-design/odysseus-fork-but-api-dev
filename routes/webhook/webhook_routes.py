@@ -401,9 +401,17 @@ def setup_webhook_routes(
 
         messages = [{"role": m.role, "content": m.content} for m in sess.history]
 
+        # Audit A-2 (connect-time pinning): sessions without a configured
+        # endpoint_id stamp were minted from a token-supplied direct
+        # base_url, so the shared client must enforce the public-only policy
+        # at connect time — revalidating the hostname here is not enough
+        # against a DNS flip between validation and dial. Stamped sessions
+        # point at admin-configured endpoints (LAN allowed) and keep the
+        # operator-configured policy.
         reply = await llm_call_async(
             sess.endpoint_url, sess.model, messages,
             headers=sess.headers, timeout=120,
+            block_private=not getattr(sess, "endpoint_id", None),
         )
         sess.add_message(ChatMessage("assistant", reply))
         session_manager.save_sessions()

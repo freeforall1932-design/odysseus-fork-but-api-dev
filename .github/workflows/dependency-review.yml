@@ -31,9 +31,10 @@ jobs:
     name: dependency-review (PR gate)
     # Only meaningful on a pull request -- it needs a base..head diff to review.
     # dependency-review-action requires GitHub dependency-review support.
-    # Keep the blocking gate on the canonical repository; forks and maintainer
-    # preview mirrors still run the advisory pip-audit job below.
-    if: github.event_name == 'pull_request' && github.repository == 'odysseus-dev/odysseus'
+    # The blocking gate runs on the canonical repository and on this fork
+    # (freeforall1932-design/odysseus-fork-but-api-dev); other forks/mirrors
+    # still run the advisory pip-audit job below.
+    if: github.event_name == 'pull_request' && (github.repository == 'odysseus-dev/odysseus' || github.repository == 'freeforall1932-design/odysseus-fork-but-api-dev')
     runs-on: ubuntu-latest
     permissions:
       contents: read

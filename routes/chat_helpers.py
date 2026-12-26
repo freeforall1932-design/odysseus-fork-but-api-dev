@@ -646,7 +646,6 @@ async def auto_name_session(session_manager, sess):
             logger.info(f"Auto-named unowned session {sess.id} deterministically: {title}")
             return
 
-        from src.task_endpoint import resolve_task_endpoint
         t_url, t_model, t_headers = resolve_task_endpoint(
             sess.endpoint_url, sess.model, sess.headers, owner=owner
         )

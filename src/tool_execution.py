@@ -44,7 +44,7 @@ from src.constants import (
     WORKSPACE_MOUNT,
 )
 from src.path_confinement import canonical_root, confine, is_inside
-from src.tool_utils import _truncate, get_mcp_manager
+from src.tool_utils import _truncate
 from src.tool_types import ToolBlock
 from src.agent_runtime.resource_binding import (
     NATIVE_FILESYSTEM_TOOLS, active_resource_operation, bind_resource_operation,
@@ -1559,28 +1559,14 @@ def _agent_subprocess_env() -> dict:
 
 
 def _legacy_private_browser_enabled() -> bool:
+    # The pre-Wave-3 private_browser transport (formerly
+    # src.agent_tools.web_tools_prewave3) was removed as unreachable dead
+    # code: its only caller was deleted with it, and the dispatch gate in
+    # execute_tool_block returns UNSUPPORTED when this flag is set because
+    # the legacy transport cannot establish sealed browser authority. The
+    # flag is kept so existing deployments fail closed with that explicit
+    # error instead of silently changing behaviour.
     return os.getenv("ODYSSEUS_PRIVATE_BROWSER_LEGACY", "0").strip().lower() not in {"", "0", "false", "no", "off"}
-
-
-async def _legacy_private_browser(operation, transport, *, progress_cb=None, session_id=None, owner=None):
-    from src.agent_tools.web_tools_prewave3 import PrivateBrowserTool
-    ctx = {
-        "progress_cb": progress_cb,
-        "subproc_env": _agent_subprocess_env(),
-        "session_id": session_id,
-        "owner": owner,
-    }
-    try:
-        result = await PrivateBrowserTool().execute(operation.input, ctx)
-    except asyncio.CancelledError:
-        raise
-    except Exception as error:
-        logger.warning("legacy private_browser failed: %s", error)
-        return f"{transport}: ERROR", {"error": f"private_browser: {error}", "exit_code": 1}
-    if not isinstance(result, dict):
-        result = {"output": str(result), "exit_code": 0}
-    label = "ERROR" if result.get("error") or result.get("exit_code") not in (None, 0) else "EXECUTED"
-    return f"{transport}: {label}", result
 
 
 async def _direct_fallback(
