@@ -18,7 +18,7 @@ beautifulsoup4
 # Resolve Soup Sieve DoS advisories (CVE-2026-126190, CVE-2026-126191,
 # CVE-2026-126193) and fail closed on Python <3.11.5 (soupsieve>=3.0.2
 # requires Python >=3.11.5; 4.0.0 was released 2026-11-03).
-soupsieve>=4.0.0
+soupsieve>=4.1.6
 charset-normalizer
 numpy
 # Vector store + local embeddings for RAG, semantic memory, and tool
@@ -72,5 +72,5 @@ psycopg2-binary
 # 1.100.4 closes the newest one (GHSA-7hp6-4w63-5g45).
 # tests/test_litellm_pin_advisories.py fails if the floor drifts.
 # The harness degrades to llm_core when absent.
-litellm>=1.100.4
+litellm>=1.114.2
 rich
