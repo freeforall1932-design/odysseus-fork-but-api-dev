@@ -67,7 +67,7 @@ def _load() -> Dict[str, Dict[str, Any]]:
 
 
 def _save(jobs: Dict[str, Dict[str, Any]]) -> None:
-    atomic_write_json(str(_STORE), jobs, indent=2)
+    atomic_write_json(str(_STORE), jobs, indent=2, mode=0o600)
 
 
 def _pid_alive(pid: Optional[int]) -> bool:

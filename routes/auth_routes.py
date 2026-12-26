@@ -689,7 +689,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                         d = json.loads(p.read_text(encoding="utf-8"))
                         if str(d.get("owner", "")).strip().lower() == old_username:
                             d["owner"] = new_username
-                            atomic_write_json(str(p), d)
+                            atomic_write_json(str(p), d, mode=0o600)
                     except Exception as err:
                         logger.warning("Failed to update research owner in %s: %s", p.name, err)
         except Exception as e:
@@ -709,7 +709,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                             entry["owner"] = new_username
                             changed = True
                     if changed:
-                        atomic_write_json(MEMORY_FILE, entries)
+                        atomic_write_json(MEMORY_FILE, entries, mode=0o600)
         except Exception as e:
             logger.warning("Failed to rename memory.json owner references %s -> %s: %s", old_username, new_username, e)
 
@@ -1181,7 +1181,7 @@ def setup_auth_routes(auth_manager: AuthManager) -> APIRouter:
                         if not (isinstance(e, dict) and str(e.get("owner") or "").strip().lower() == target_owner)
                     ]
                     if len(kept) != len(entries):
-                        atomic_write_json(MEMORY_FILE, kept)
+                        atomic_write_json(MEMORY_FILE, kept, mode=0o600)
 
                 if os.path.isfile(MEMORY_FILE):
                     _purge_memory_locked()
