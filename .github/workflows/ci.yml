@@ -86,6 +86,21 @@ jobs:
       - name: Check committed frontend deployment modules
         run: python scripts/build_frontend.py --check
 
+  pyflakes-gate:
+    name: Lint gate (ruff F821/F811)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11"
+      # Undefined names + shadowed redefinitions only (see [tool.ruff] in
+      # pyproject.toml). Pinned to the ruff version the config was verified with.
+      - run: python -m pip install --quiet ruff==0.17.8 && ruff check --select F821,F811 app.py core routes src services
+
   node-syntax:
     name: JS syntax (node --check)
     runs-on: ubuntu-latest
