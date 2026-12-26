@@ -372,30 +372,30 @@ the dependency-review gate. PR #37 landed the gateway boundary docs (Track F)
 and undefined-name/dead-code fixes found by pyflakes.
 
 - [x] **T1** Merge PR #37 (CI: 23 success / 1 advisory failure) — closes #36. Done 2026-12-26 (`723d390`).
-- [ ] **T2** Record this queue in `WORKLIST.md` (this section).
+- [x] **T2** Record this queue in `WORKLIST.md` (this section). Done 2026-12-26 (this section).
 - [ ] **T3** Unstick Dependabot #32 (dompurify 3.5.2 security fix) / #33 (pip group):
   heads frozen since 2026-12-25; the earlier `@dependabot rebase` comments never
-  took effect. Update-branch via API/UI, then merge when green (advisory excepted).
-- [ ] **T4** CI lint gate: ruff restricted to F821+F811 (undefined names /
+  took effect. Update-branch via API/UI, then merge when green (advisory excepted). Progress 2026-12-26: update-branch via API succeeded (new heads `4be1160`/`b7d6875`), CI rerunning — merge when shards green (advisory excepted).
+- [x] **T4** CI lint gate: ruff restricted to F821+F811 (undefined names /
   redefinitions) — zero-noise rules that catch the crash class fixed in PR #37.
-  Intentional local re-imports (test patchability) need per-file ignores.
-- [ ] **T5** Hash session tokens at rest (`core/auth.py` `sessions.json`):
+  Intentional local re-imports (test patchability) need per-file ignores. Done: `pyflakes-gate` CI job (ruff F821/F811, zero findings); redundant locals removed, patchability locals kept with inline noqa.
+- [x] **T5** Hash session tokens at rest (`core/auth.py` `sessions.json`):
   passwords are bcrypt-hashed but session tokens are stored cleartext.
-  Store token hashes on disk; migrate existing file on load.
-- [ ] **T6** `atomic_write_json(..., mode=0o600)` for auth/session/token callers
-  (37 callers, only 4 pass `mode=` today).
-- [ ] **T7** `src/editor_agent_model.py` plain `httpx.AsyncClient` → safe
-  transport (SSRF consistency with the pinned paths).
-- [ ] **T8** CI Python 3.14 smoke job (compileall + dependency-light tests);
-  CI currently tests 3.11 only while Docker ships 3.14.10-slim.
-- [ ] **T9** `src/search/{analytics,cache,content,query,ranking}.py` →
+  Store token hashes on disk; migrate existing file on load. Done: `sha256:` digest keys at rest + legacy migration on load; `tests/test_auth_session_token_hashing.py`.
+- [x] **T6** `atomic_write_json(..., mode=0o600)` for auth/session/token callers
+  (37 callers, only 4 pass `mode=` today). Done: prefs, memory/deep-research rewrites, runtime authority/process records, containment records, bg-jobs store at 0o600 (auth/MCP already were).
+- [x] **T7** `src/editor_agent_model.py` plain `httpx.AsyncClient` → safe
+  transport (SSRF consistency with the pinned paths). Done: both dial sites via `SafeAsyncTransport` + `MODELENDPOINT_BLOCK_PRIVATE_IPS` operator toggle.
+- [x] **T8** CI Python 3.14 smoke job (compileall + dependency-light tests);
+  CI currently tests 3.11 only while Docker ships 3.14.10-slim. Done: `python314-smoke` job (compileall + env-reference generation check on 3.14).
+- [x] **T9** `src/search/{analytics,cache,content,query,ranking}.py` →
   sys.modules aliases of `services/search/` (only if copies are identical;
-  `core`/`providers` already aliased this way).
+  `core`/`providers` already aliased this way). Resolved already upstream: every `src/search/*` module is a thin alias/re-export wrapper over `services/search/`; stale THREAT_MODEL gap removed instead.
 - [ ] **T10** pip-audit triage: the advisory job is red on every PR. Run locally,
-  fix what's fixable by pin bumps, otherwise convert to a tracked issue.
+  fix what's fixable by pin bumps, otherwise convert to a tracked issue. Investigated 2026-12-26: job is advisory by design (`continue-on-error`) and red ⇒ real findings; enumeration blocked in sandbox (needs Python ≥3.11.5 + full index) — triage from the CI job log.
 - [ ] **T11** Flake probe (B13): random single-shard pytest reds (#32 shard 6,
   #33 shards 3+6, #35 shard 4). Quick order-dependence check on
-  `test_provider_and_auto_routes.py`; full hunt is a separate effort.
+  `test_provider_and_auto_routes.py`; full hunt is a separate effort. Probe 2026-12-26: the B13 test passes alone; cross-file pollution hunt deferred.
 
 Deferred (recorded, not in this queue): DB migration versioning
 (`core/database.py` `_migrate_*`), god-file extraction (`src/agent_loop.py`
