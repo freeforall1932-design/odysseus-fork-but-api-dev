@@ -5,7 +5,7 @@
 # PR #25's 3.15.1 base fails at `pip install -r requirements.txt` in the
 # image build. Revisit when those wheels land — see
 # docs/NEXT_SESSION_HANDOFF_DEPENDABOT.md.
-FROM python:3.14.10-slim AS brotli-base
+FROM python:3.14.11-slim AS brotli-base
 COPY scripts/check_brotli.py /usr/local/bin/check-brotli.py
 COPY scripts/check_ca_trust.py /usr/local/bin/check-ca-trust.py
 # Check inherited trust before the first HTTPS package request, retaining Debian's
