@@ -373,9 +373,9 @@ and undefined-name/dead-code fixes found by pyflakes.
 
 - [x] **T1** Merge PR #37 (CI: 23 success / 1 advisory failure) — closes #36. Done 2026-12-26 (`723d390`).
 - [x] **T2** Record this queue in `WORKLIST.md` (this section). Done 2026-12-26 (this section).
-- [ ] **T3** Unstick Dependabot #32 (dompurify 3.5.2 security fix) / #33 (pip group):
+- [x] **T3** Unstick Dependabot #32 (dompurify 3.5.2 security fix) / #33 (pip group):
   heads frozen since 2026-12-25; the earlier `@dependabot rebase` comments never
-  took effect. Update-branch via API/UI, then merge when green (advisory excepted). Progress 2026-12-26: update-branch via API succeeded (new heads `4be1160`/`b7d6875`), CI rerunning — merge when shards green (advisory excepted).
+  took effect. Update-branch via API/UI, then merge when green (advisory excepted). Progress 2026-12-26: update-branch via API succeeded (new heads `4be1160`/`b7d6875`), CI rerunning — merge when shards green (advisory excepted). Done 2026-12-28: #32 merged (`ff07832`, dompurify 3.5.2), #33 merged (`17427c9`, pip group incl. litellm>=1.114.2) after update-branch; their red shards were the T7 test-double, soupsieve literal, and redos-margin issues fixed alongside T10/T11 below.
 - [x] **T4** CI lint gate: ruff restricted to F821+F811 (undefined names /
   redefinitions) — zero-noise rules that catch the crash class fixed in PR #37.
   Intentional local re-imports (test patchability) need per-file ignores. Done: `pyflakes-gate` CI job (ruff F821/F811, zero findings); redundant locals removed, patchability locals kept with inline noqa.
@@ -391,11 +391,11 @@ and undefined-name/dead-code fixes found by pyflakes.
 - [x] **T9** `src/search/{analytics,cache,content,query,ranking}.py` →
   sys.modules aliases of `services/search/` (only if copies are identical;
   `core`/`providers` already aliased this way). Resolved already upstream: every `src/search/*` module is a thin alias/re-export wrapper over `services/search/`; stale THREAT_MODEL gap removed instead.
-- [ ] **T10** pip-audit triage: the advisory job is red on every PR. Run locally,
-  fix what's fixable by pin bumps, otherwise convert to a tracked issue. Investigated 2026-12-26: job is advisory by design (`continue-on-error`) and red ⇒ real findings; enumeration blocked in sandbox (needs Python ≥3.11.5 + full index) — triage from the CI job log.
-- [ ] **T11** Flake probe (B13): random single-shard pytest reds (#32 shard 6,
+- [x] **T10** pip-audit triage: the advisory job is red on every PR. Run locally,
+  fix what's fixable by pin bumps, otherwise convert to a tracked issue. Investigated 2026-12-26: job is advisory by design (`continue-on-error`) and red ⇒ real findings; enumeration blocked in sandbox (needs Python ≥3.11.5 + full index) — triage from the CI job log. Done 2026-12-28: enumerated from the CI pip-audit log — pillow 13.0.0 (CVE-2026-137940) and orjson 3.13.0 (PYSEC-2026-4403..4406) are the latest PyPI releases and pip-audit lists no fix versions, so nothing is bumpable yet; triage recorded in `audit.md`, advisory job retained, Dependabot will pick up fixed releases.
+- [x] **T11** Flake probe (B13): random single-shard pytest reds (#32 shard 6,
   #33 shards 3+6, #35 shard 4). Quick order-dependence check on
-  `test_provider_and_auto_routes.py`; full hunt is a separate effort. Probe 2026-12-26: the B13 test passes alone; cross-file pollution hunt deferred.
+  `test_provider_and_auto_routes.py`; full hunt is a separate effort. Probe 2026-12-26: the B13 test passes alone; cross-file pollution hunt deferred. Done 2026-12-28: shard reds decomposed via CI logs — PR #39 shard 3/6 was a real T7 regression (strict fake AsyncClient in `tests/test_model_customization_agent_paths.py`, fixed + transport assertion); shard 6 on #39/#33 was `test_redos_hardening` CPU margins (1.03-1.04s vs 1.0s, 0.52-0.54s vs 0.5s thread-CPU, recurring) → limits raised to 2.0s/1.5s. No order-dependence found.
 
 Deferred (recorded, not in this queue): DB migration versioning
 (`core/database.py` `_migrate_*`), god-file extraction (`src/agent_loop.py`

@@ -27,6 +27,14 @@ status update immediately following this header; live tracking is in `WORKLIST.m
   auth enabled (503 on lookup failure/missing manager, deny on malformed/non-dict
   records) — `src/auth_helpers.py:188-227`.
 
+- **Dependency advisories (pip-audit, 2026-12-28):** Advisory job findings are
+  `pillow 13.0.0` (CVE-2026-137940) and `orjson 3.13.0`
+  (PYSEC-2026-4403/4404/4405/4406). Both are the latest PyPI releases and
+  pip-audit reports no fix versions, so no pin bump can remediate them yet;
+  the job stays advisory (`continue-on-error`) and Dependabot owns the bump
+  when fixed releases appear. Re-triage on the next pip-audit run after a
+  pillow/orjson release.
+
 ## Findings
 
 ### A-1 — High: Session and auth files are created with permissive filesystem modes
