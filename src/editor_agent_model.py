@@ -28,7 +28,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
+from src.llm_core import _model_endpoint_block_private
 from src.model_customization import apply_sampling
+from src.url_safety import SafeAsyncTransport
 
 logger = logging.getLogger(__name__)
 
@@ -204,7 +206,7 @@ async def _post_chat(
     # Admin per-model sampling (Settings → Added Models); keeps the 0.2 temperature.
     apply_sampling(payload, _chat_url(base), model)
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(timeout=timeout, transport=SafeAsyncTransport(block_private=_model_endpoint_block_private()), trust_env=False, follow_redirects=False) as client:
             resp = await client.post(_chat_url(base), json=payload, headers=headers or {})
             if resp.status_code != 200:
                 logger.debug("Editor agent chat returned HTTP %s", resp.status_code)
@@ -228,7 +230,7 @@ async def _served_models(base: str, timeout: float = 3.0) -> set:
         return cached
     ids: set = set()
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(timeout=timeout, transport=SafeAsyncTransport(block_private=_model_endpoint_block_private()), trust_env=False, follow_redirects=False) as client:
             resp = await client.get(base.rstrip("/") + "/models")
             if resp.status_code == 200:
                 ids = {

@@ -669,7 +669,7 @@ def _join_checked_gallery_endpoint(base: str, path: str) -> str:
 
 
 def _visible_image_endpoint_query(db, owner: str | None):
-    from src.auth_helpers import owner_filter
+    from src.auth_helpers import owner_filter  # noqa: F811 -- local re-import: tests patch src.auth_helpers.owner_filter
     q = db.query(ModelEndpoint).filter(
         ModelEndpoint.model_type == "image",
         ModelEndpoint.is_enabled == True,  # noqa: E712
@@ -701,7 +701,7 @@ def _first_mixed_image_endpoint(db, owner: str | None):
     ``image_model`` when it is one of them.
     """
     import json
-    from src.auth_helpers import owner_filter
+    from src.auth_helpers import owner_filter  # noqa: F811 -- local re-import: tests patch src.auth_helpers.owner_filter
     from src.image_model_ids import looks_like_image_generation_model
 
     preferred = ""
@@ -746,7 +746,7 @@ def _visible_image_endpoint_for_base(db, base: str, owner: str | None, model: st
     if not target:
         return None
     fallback = None
-    from src.auth_helpers import owner_filter
+    from src.auth_helpers import owner_filter  # noqa: F811 -- local re-import: tests patch src.auth_helpers.owner_filter
     from src.image_model_ids import looks_like_image_generation_model
     query = owner_filter(db.query(ModelEndpoint).filter(ModelEndpoint.is_enabled == True), ModelEndpoint, owner)
     for ep in query.all():

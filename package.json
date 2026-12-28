@@ -19,6 +19,6 @@
     "@antithesishq/bombadil": "^0.9.0",
     "@playwright/test": "^1.66.1",
     "acorn": "8.19.2",
-    "dompurify": "3.5.1"
+    "dompurify": "3.5.2"
   }
 }

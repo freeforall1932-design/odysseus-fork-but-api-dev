@@ -874,7 +874,7 @@ def _agent_readable_data_subdirs() -> tuple[str, ...]:
     when grep/glob/ls are called with no path.
     """
     from src.constants import (
-        DATA_DIR,
+        DATA_DIR,  # noqa: F811 -- local re-import: tests patch src.constants.DATA_DIR
         MAIL_ATTACHMENTS_DIR,
         PERSONAL_DIR,
         PERSONAL_UPLOADS_DIR,
@@ -946,7 +946,7 @@ def _is_app_state_path(resolved: str) -> bool:
     later are covered without anyone remembering to list them. The composed
     sensitive-name policy also denies settings.json and app.db in workspaces.
     """
-    from src.constants import DATA_DIR
+    from src.constants import DATA_DIR  # noqa: F811 -- local re-import: tests patch src.constants.DATA_DIR
     if not _path_within_conservative(resolved, os.path.realpath(DATA_DIR)):
         return False
     return not any(
@@ -1211,7 +1211,6 @@ def vet_workspace(raw: str) -> Optional[str]:
 def agent_cwd() -> str:
     """Working directory for agent subprocesses (bash/python/background jobs):
     a validated sealed launch root, active workspace, or agent workspace."""
-    from src.agent_runtime.process_resources import active_process_operation
     bound = active_process_operation()
     if bound is not None and bound.launch is not None:
         bound.launch.scope.validate()
