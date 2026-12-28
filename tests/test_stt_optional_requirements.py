@@ -3,6 +3,7 @@
 import builtins
 import json
 import logging
+import re
 from pathlib import Path
 
 import pytest
@@ -45,7 +46,12 @@ def test_faster_whisper_lives_in_optional_requirements_with_av_pin():
 
 def test_core_requirements_enforce_soupsieve_floor_and_launchers_enforce_python_3_11_5():
     core = _requirement_lines("requirements.txt")
-    assert "soupsieve>=4.0.0" in core
+    floors = [
+        (tuple(int(p) for p in m.groups() if p is not None) + (0, 0, 0))[:3]
+        for line in core
+        if (m := re.match(r"soupsieve>=(\d+)(?:\.(\d+))?(?:\.(\d+))?", line, re.IGNORECASE))
+    ]
+    assert floors and max(floors) >= (4, 0, 0), "soupsieve floor must stay >=4.0.0"
 
     start_macos = (ROOT / "start-macos.sh").read_text(encoding="utf-8")
     assert "(3, 11, 5)" in start_macos
