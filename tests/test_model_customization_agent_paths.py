@@ -91,10 +91,11 @@ def _agent_request_body(temperature=0.7):
 
 def _editor_request_body(monkeypatch):
     seen = []
+    client_kwargs = []
 
     class _Client:
-        def __init__(self, timeout=None):
-            pass
+        def __init__(self, *args, **kwargs):
+            client_kwargs.append(kwargs)
 
         async def __aenter__(self):
             return self
@@ -108,6 +109,10 @@ def _editor_request_body(monkeypatch):
 
     monkeypatch.setattr(editor_agent_model.httpx, "AsyncClient", _Client)
     asyncio.run(editor_agent_model._post_chat(DESK, MODEL, [{"role": "user", "content": "hi"}], {}, 5))
+    # T7: editor dials must go through SafeAsyncTransport. _post_chat swallows
+    # client-construction errors, so assert on the captured kwargs explicitly
+    # instead of failing obscurely on seen[0].
+    assert client_kwargs and "transport" in client_kwargs[0]
     return seen[0]
 
 
