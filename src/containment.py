@@ -447,7 +447,7 @@ def _load_records() -> dict[str, dict[str, Any]]:
 
 def _save_records(records: Mapping[str, dict[str, Any]]) -> bool:
     try:
-        atomic_write_json(str(_store_path()), dict(records), indent=2)
+        atomic_write_json(str(_store_path()), dict(records), indent=2, mode=0o600)
         return True
     except Exception:
         logger.warning("containment: could not persist grant store", exc_info=True)

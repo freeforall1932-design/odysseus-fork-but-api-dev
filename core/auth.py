@@ -4,6 +4,7 @@ Config stored in data/auth.json. Uses bcrypt directly.
 """
 
 import enum
+import hashlib
 import json
 import os
 import secrets
@@ -279,7 +280,7 @@ class AuthManager:
         self._load_error: bool = False
         self._sessions_path = os.path.join(os.path.dirname(auth_path), "sessions.json")
         self._config: Dict[str, Any] = {}
-        self._sessions: Dict[str, Dict[str, Any]] = {}  # token -> {username, expiry}
+        self._sessions: Dict[str, Dict[str, Any]] = {}  # sha256:<digest> -> {username, expiry} (raw tokens never persisted)
         # Guards mutations of self._sessions and the on-disk sessions.json.
         # Validate/create/revoke run concurrently from the FastAPI threadpool.
         self._sessions_lock = threading.RLock()
@@ -607,6 +608,12 @@ class AuthManager:
             logger.error(f"Failed to load auth config: {e}")
             raise
 
+    @staticmethod
+    def _session_storage_key(token: str) -> str:
+        """At-rest key for a session token. sessions.json stores digests only,
+        so a leaked sessions file does not hand out live login tokens."""
+        return "sha256:" + hashlib.sha256(token.encode("utf-8")).hexdigest()
+
     def _load_sessions(self):
         """Load persisted session tokens from disk, pruning expired ones."""
         try:
@@ -617,9 +624,21 @@ class AuthManager:
                 with open(self._sessions_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 now = time.time()
-                self._sessions = {k: v for k, v in data.items() if v.get("expiry", 0) > now}
+                self._sessions = {}
+                migrated = False
+                for k, v in data.items():
+                    if v.get("expiry", 0) <= now:
+                        continue
+                    if k.startswith("sha256:"):
+                        self._sessions[k] = v
+                    else:
+                        # Legacy cleartext key (the raw token itself, 64-char
+                        # hex): re-key by digest so the save leaves no raw
+                        # tokens at rest.
+                        self._sessions[self._session_storage_key(k)] = v
+                        migrated = True
                 pruned = len(data) - len(self._sessions)
-                if pruned > 0:
+                if pruned > 0 or migrated:
                     self._save_sessions()
                 logger.info(f"Loaded {len(self._sessions)} session(s) from disk")
         except Exception as e:
@@ -1356,7 +1375,7 @@ class AuthManager:
                 logger.warning("Refused to issue session for inactive or changed account '%s'", username)
                 return None
             with self._sessions_lock:
-                self._sessions[token] = {
+                self._sessions[self._session_storage_key(token)] = {
                     "username": username,
                     "expiry": time.time() + TOKEN_TTL,
                     "owner_created": generation,
@@ -1378,11 +1397,12 @@ class AuthManager:
         if not token:
             return None
         with self._sessions_lock:
-            session = self._sessions.get(token)
+            key = self._session_storage_key(token)
+            session = self._sessions.get(key)
             if session is None:
                 return None
             if time.time() > session["expiry"]:
-                self._sessions.pop(token, None)
+                self._sessions.pop(key, None)
                 return None
             username = (session.get("username") or "").strip().lower()
             generation = session.get("owner_created")
@@ -1394,17 +1414,18 @@ class AuthManager:
 
     def revoke_token(self, token: str):
         with self._sessions_lock:
-            self._sessions.pop(token, None)
+            self._sessions.pop(self._session_storage_key(token), None)
         self._save_sessions()
 
     def revoke_user_sessions(self, username: str, except_token: Optional[str] = None) -> int:
         """Revoke active browser sessions for a user, optionally preserving one."""
         username = username.strip().lower()
         revoked = 0
+        except_key = self._session_storage_key(except_token) if except_token else None
         with self._sessions_lock:
             to_drop = [
                 token for token, session in self._sessions.items()
-                if token != except_token and (session or {}).get("username") == username
+                if token != except_key and (session or {}).get("username") == username
             ]
             for token in to_drop:
                 self._sessions.pop(token, None)

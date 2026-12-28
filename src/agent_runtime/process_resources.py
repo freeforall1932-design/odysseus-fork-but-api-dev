@@ -422,7 +422,7 @@ def publish_launch(launch, authority, containment_id, *, job=None, processes=())
         bound._launch_use.claim()
     atomic_write_json(path, {"launch": launch.to_dict(), "authority": authority.to_dict(),
                           "containment_id": containment_id, "job": job.to_dict() if job else None,
-                          "processes": [p.to_dict() for p in processes]})
+                          "processes": [p.to_dict() for p in processes]}, mode=0o600)
 
 
 @store_transaction(lambda: _LAUNCH_DIR / "publication")
@@ -516,7 +516,7 @@ def attach_containment_processes(launch, containment_id):
             role, "", containment_id))
     from core.atomic_io import atomic_write_json
     published["processes"] = [p.to_dict() for p in processes]
-    atomic_write_json(path, published)
+    atomic_write_json(path, published, mode=0o600)
 
 
 def expected_job(job_id, *, action):

@@ -35,7 +35,7 @@ def _save(prefs):
     # Recheck the file before replacement, without changing the writer seam.
     from core.optional_json import read_optional_json
     read_optional_json(PREFS_FILE)
-    atomic_write_json(PREFS_FILE, prefs, indent=2, reject_symlink=True)
+    atomic_write_json(PREFS_FILE, prefs, indent=2, mode=0o600, reject_symlink=True)
 
 
 def _existing_owner_prefs(users, owner):

@@ -21,3 +21,18 @@ markers = [
     # duration evidence (see tests/run_focus.py --durations and tests/README.md).
     "slow: opt-in marker for known-slow tests; excluded by the fast lane (not slow)",
 ]
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+# CI lint gate (Worklist hardening queue T4): crash-class rules only.
+# F821 (undefined names) caught six silent-failure bugs in the 2026-12-25
+# review that compileall passed; F811 catches shadowed redefinitions
+# (e.g. a duplicated function definition silently replacing the first).
+# Deliberately NOT the full F suite: this codebase has many intentional
+# re-exports and unused imports that would flood the gate. Intentional
+# local re-imports (tests patch the source module's attribute, which a
+# module-level `from X import Y` binding would not see) carry inline
+# `# noqa: F811` comments instead of per-file ignores.
+select = ["F821", "F811"]

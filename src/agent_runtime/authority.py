@@ -723,7 +723,7 @@ def save_background_authority(job_id, authority, *, resource=None):
     from core.atomic_io import atomic_write_json
     if resource is None or resource.job_id != job_id:
         raise ValueError("Background authority requires exact job linkage")
-    atomic_write_json(_background_path(job_id), {"authority": authority.to_dict(), "job": resource.to_dict()})
+    atomic_write_json(_background_path(job_id), {"authority": authority.to_dict(), "job": resource.to_dict()}, mode=0o600)
 
 
 def restore_background_authority(job_id, *, owner=None, session_id=None):
