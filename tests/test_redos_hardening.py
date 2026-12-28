@@ -83,10 +83,13 @@ def test_turn_contract_matchers_are_linear():
     _assert_fast(turn_contract.inline_text_transformation, "\t" * 40_000 + "X")
     _assert_fast(turn_contract.result_reference_followup, "\t" * 40_000 + "X")
     _assert_fast(turn_contract._routing_email_scope, "email " + "use\t " + "\t " * 20_000 + "X")
+    # Thread-CPU measured 1.03-1.04s on CI runners (2026-12-28, twice) against
+    # the old 1.0s limit; a quadratic regression on 20k tabs would take far
+    # longer, so 2.0s keeps detection with runner-variance headroom.
     _assert_fast(
         turn_contract.requested_capabilities,
         "the\ttask\tis\tto\t" + "\t\t" * 10_000 + "X",
-        limit_s=1.0,
+        limit_s=2.0,
     )
     _assert_fast(
         turn_contract.corrected_browser_target,
@@ -123,7 +126,13 @@ def test_tool_routing_turn_contract_and_agent_loop_leaf_parsers_are_linear():
     assert tool_routing_experiment.WEB_REFERENCE.search("read /tmp/foo.txt") is None
     assert tool_routing_experiment.WEB_REFERENCE.search("user@example.com") is None
 
-    _assert_fast(turn_contract._clause_capabilities, "solve the task efficiently before timeout (" * 1_000)
+    # Measured 0.52-0.54s thread-CPU on CI runners (2026-12-28, twice) vs the
+    # 0.5s default limit; 1.5s keeps quadratic-blowup detection with headroom.
+    _assert_fast(
+        turn_contract._clause_capabilities,
+        "solve the task efficiently before timeout (" * 1_000,
+        limit_s=1.5,
+    )
     assert turn_contract._clause_capabilities("Please solve this task efficiently before the timeout (30s)") == set()
 
     _assert_fast(

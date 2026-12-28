@@ -103,10 +103,16 @@ def test_pin_rejects_compromised_and_old_versions():
 def test_requirements_and_standalone_pin_agree():
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
-    required = f"litellm>={LITELLM_MIN_SAFE_VERSION}"
+    floor = _ver(LITELLM_MIN_SAFE_VERSION)
     for rel in ("requirements.txt", "hermes-lite-harness/requirements.txt"):
         text = (root / rel).read_text(encoding="utf-8")
-        assert required in text, f"{rel} must pin {required}"
+        # Semantic floor check: Dependabot may raise the pin above the safe
+        # floor (it did: >=1.114.2); only a floor below the safe version fails.
+        m = re.search(r"^litellm>=([^\s#]+)", text, re.MULTILINE)
+        assert m, f"{rel} must pin litellm>={LITELLM_MIN_SAFE_VERSION}"
+        assert _ver(m.group(1)) >= floor, (
+            f"{rel} pins litellm>={m.group(1)} below safe floor {LITELLM_MIN_SAFE_VERSION}"
+        )
         for bad in ("1.82.7", "1.82.8"):
             assert f">={bad}" not in text and f"=={bad}" not in text
 
