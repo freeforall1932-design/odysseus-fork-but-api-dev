@@ -69,8 +69,12 @@ def test_registry_shares_pacer_per_key():
 
 
 def test_litellm_pin_rejects_compromised():
-    assert litellm_version_ok("1.100.4")
-    assert litellm_version_ok("1.113.4")
+    # Floor is the pinned/tested 1.114.2: 1.100.4 still admitted
+    # GHSA-237m-2qxv-ww7c (fixed 1.101.0) and 1.101-1.103.x are inside
+    # GHSA-7hp6-4w63-5g45 backport windows — see test_litellm_pin_advisories.
+    assert not litellm_version_ok("1.100.4")
+    assert not litellm_version_ok("1.103.0")
+    assert litellm_version_ok("1.114.2")
     assert not litellm_version_ok("1.82.7")
     assert not litellm_version_ok("1.82.8")
     assert not litellm_version_ok(None)

@@ -36,7 +36,7 @@ that touch its own LiteLLM story (embedded router, key pool, pacer, pin policy).
 ## 2. Do this next — Track F, in order
 
 **F1 — Resolve the image pin** *(first; blocks F2)* · here
-- Decide `v1.113.4` (tested here) vs auditing `v1.108.35` in
+- Decide `v1.114.2` (tested here) vs auditing `v1.108.35` in
   `tests/test_litellm_pin_advisories.py`. Re-check advisory counts and the Oct 21, 2026
   incident scope on the deploy date; verify the `cosign` signature on the exact digest.
   Never `:latest` / `:main-latest` / `:main-stable`.
@@ -76,8 +76,8 @@ multi-key evasion.
 
 ## 4. Verify before you claim anything
 
-- `tests/test_litellm_pin_advisories.py` — the pin floor (`1.100.4`); CI runs it.
-- `tests/test_hermes_router_e2e.py` — live router path against a stub at litellm `1.113.4`.
+- `tests/test_litellm_pin_advisories.py` — the pin floor (`1.114.2`); CI runs it.
+- `tests/test_hermes_router_e2e.py` — live router path against a stub at the pinned litellm floor.
 - Doc guards are out of scope for these files: `tests/test_frontend_architecture_doc_links.py`
   scans only `docs/frontend-architecture/`; `tests/test_docs_no_orphan_images.py` covers only
   `website/` and `assets/branding/` (and these docs contain no images).

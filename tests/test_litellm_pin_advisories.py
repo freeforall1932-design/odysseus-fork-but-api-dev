@@ -7,7 +7,11 @@ GHSA-7hp6-4w63-5g45 (privilege escalation), fixed in 1.100.4, so anything
 below that is refused.
 
 No network: the advisory table below is the snapshot taken from the GitHub
-advisory database on 2026-12-14 (`gh api advisories?ecosystem=pip&affects=litellm`).
+advisory database on 2026-12-14, extended 2026-12-30 with
+GHSA-237m-2qxv-ww7c (semantic-cache cross-tenant responses, fixed in
+1.101.0), which the original snapshot missed — 1.100.4 was therefore NOT
+clean, and the safe floor moved to the pinned/tested 1.114.2 (which also
+skips every GHSA-7hp6-4w63-5g45 backport window in the 1.101-1.103 lines).
 When a new advisory lands, add its range here and update
 ``src.hermes_pacer.LITELLM_MIN_VERSION``.
 """
@@ -29,6 +33,7 @@ ADVISORIES = [
     ("GHSA-7hp6-4w63-5g45", "1.100.4",
      [">= 1.91.0, < 1.100.4", ">= 1.101.0, < 1.101.3",
       ">= 1.102.0, < 1.102.2", ">= 1.103.0, < 1.103.1"]),
+    ("GHSA-237m-2qxv-ww7c", "1.101.0", [">= 1.90.0, < 1.101.0"]),
     ("GHSA-3cv6-jpf6-8222", "1.96.2", ["< 1.88.6", ">= 1.89.0, < 1.89.7"]),
     ("GHSA-hx8v-g79f-8w5f", "1.83.8", ["<= 1.83.8"]),
     ("GHSA-6wvf-77m9-58rm", "1.83.7", ["< 1.83.7"]),
@@ -92,10 +97,15 @@ def test_min_safe_version_is_the_newest_fix():
 
 def test_pin_rejects_compromised_and_old_versions():
     assert litellm_version_ok(LITELLM_MIN_SAFE_VERSION)
-    assert litellm_version_ok("1.113.4")
+    assert litellm_version_ok("1.114.2")
+    assert litellm_version_ok("1.116.0")
     for bad in LITELLM_COMPROMISED:
         assert not litellm_version_ok(bad)
-    for old in ("1.80.0", "1.82.0", "1.88.6", "1.96.2", "1.100.3"):
+    # 1.100.4 was the old floor: still inside GHSA-237m's range. 1.101.0 /
+    # 1.102.0 / 1.103.0 sit inside GHSA-7hp6 backport windows. 1.113.4 predates
+    # the pinned floor (requirements.txt / hermes-lite-harness: >=1.114.2).
+    for old in ("1.80.0", "1.82.0", "1.88.6", "1.96.2", "1.100.3", "1.100.4",
+                "1.101.0", "1.102.0", "1.103.0", "1.113.4"):
         assert not litellm_version_ok(old), old
     assert not litellm_version_ok(None)
 

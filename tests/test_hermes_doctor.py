@@ -64,6 +64,9 @@ def test_litellm_below_the_floor_is_a_failure(monkeypatch):
     import src.hermes_pacer as pacer
 
     monkeypatch.setattr(pacer, "litellm_version_ok", lambda v: False)
+    # Hermetic: do not assume a real litellm install in this environment
+    # (without one the check short-circuits to WARN before the floor test).
+    monkeypatch.setattr("importlib.metadata.version", lambda name: "1.0.0")
     check = doc._litellm_check()
     assert check["status"] == "fail"
     assert "security pin" in check["detail"]

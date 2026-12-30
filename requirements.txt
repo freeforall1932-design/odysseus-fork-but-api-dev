@@ -22,11 +22,10 @@ soupsieve>=4.1.6
 charset-normalizer
 numpy
 # Vector store + local embeddings for RAG, semantic memory, and tool
-# selection. Used on core agent paths, so installed by default — the app
-# still degrades to keyword fallback if they're ever missing.
-# chromadb-client is the lightweight HTTP client (talks to a standalone
-# ChromaDB service); fastembed runs local ONNX embeddings.
-chromadb-client
+# selection. Odysseus talks directly to a standalone ChromaDB v2 server over
+# httpx (src/chroma_http.py) without the third-party chromadb-client SDK;
+# fastembed runs local ONNX embeddings. The app still degrades to keyword
+# fallback if ChromaDB or fastembed is unavailable.
 # gRPC vendors independent roots; 1.84.1 removes the incident trust anchors.
 grpcio>=1.86.1
 fastembed>=0.10.0
@@ -66,10 +65,11 @@ croniter
 # needing libpq-dev/pg_config on the host/image to compile it.
 psycopg2-binary
 # Hermes Lite harness (src/hermes_*.py): LiteLLM Router embedded in-process.
-# Security pin: >=1.100.4. Never the compromised 2026-03-24 releases
+# Security pin: >=1.114.2 (pinned/tested floor). Never the compromised 2026-03-24 releases
 # 1.82.7/1.82.8, and not the mandated 1.82.9 floor either: it still admits 20
 # published litellm advisories (4 critical, incl. SSTI and MCP auth bypass).
-# 1.100.4 closes the newest one (GHSA-7hp6-4w63-5g45).
+# 1.100.4 still admitted GHSA-237m-2qxv-ww7c (fixed 1.101.0); see
+# tests/test_litellm_pin_advisories.py.
 # tests/test_litellm_pin_advisories.py fails if the floor drifts.
 # The harness degrades to llm_core when absent.
 litellm>=1.114.2

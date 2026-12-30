@@ -91,7 +91,10 @@ async def test_stream_llm_threads_block_private_to_inner(_harness):
         URL, MODEL, [{"role": "user", "content": "hi-blockprivate-2"}],
     )]
     assert chunks
-    assert captured[-1] is False
+    # Merged Harness V2 contract: the default trusted client is inherited
+    # by omitting block_private (exact-kwargs forwarding); only an explicit
+    # True is threaded to the reader.
+    assert captured[-1] is not True
 
 
 class _FakeResp:

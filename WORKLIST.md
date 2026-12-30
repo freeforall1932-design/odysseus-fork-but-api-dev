@@ -70,6 +70,13 @@ The litellm pin question is resolved in `docs/LITELLM_PIN_RESEARCH.md` (shipped 
 - [x] `docs/AGENT_TEAM.md`: what the team is, role contracts, where memory goes, failure behaviour, cost per run, how to test.
 - [x] Link it from `README.md` and `website/providers-auto-council.md` (Pages links must stay inside `website/`).
 
+**A10 — Bounded swarm fan-out** · M · `src/agent_swarm.py` (2026-12-30)
+- [x] `run_swarm`: independent assignments over the base task (not the accumulating team brief), semaphore-bounded `max_parallel` (hard cap 4), one run-wide call budget, optional per-worker timeout, partial-failure tolerance (`fail_fast` opt-in cancels the rest), results merged in declaration order.
+- [x] Lanes: default shared task endpoint, or Hermes via `hermes_swarm_call` (`HermesRouter.complete` pick-then-pace spreads concurrent workers across keys).
+- [x] API: `POST /api/swarm/run` (admin-gated SSE, persists to `AgentTeamRun`/`AgentTeamStep` — no migration; runs list under `swarm-` ids).
+- [x] Tests: concurrency bound, budget stop, partial failure, fail-fast cancellation, timeout, merge order, Hermes lane wiring, route registration (`tests/test_agent_swarm.py`).
+- [ ] UI tab for the swarm (providerHub) — prototype is library + API only.
+
 ---
 
 ## Track B — Key rotation follow-ups
@@ -143,7 +150,7 @@ The litellm pin question is resolved in `docs/LITELLM_PIN_RESEARCH.md` (shipped 
 
 - [x] **C1** Merge `source/dev` @ `516f046f` (191 commits) — `19c52bc0`.
 - [x] **C2** Retry after the owner fast-forwarded the fork: merge `source/dev` @ `ef3467e8` (10 commits) — `515ae4a6`; no conflicts; model-routing fixes compose with `_first_default_model`.
-- [ ] **C3 (ongoing)** Re-run the sync whenever the fork moves; `gh repo sync` returns HTTP 403 from the sandbox, so the owner must fast-forward the fork first. Two syncs landed on 2026-10-31.
+- [ ] **C3 (ongoing)** Re-run the sync whenever the fork moves; `gh repo sync` returns HTTP 403 from the sandbox, so the owner must fast-forward the fork first. Two syncs landed on 2026-10-31. 2026-12-30: synced `source/dev @ 69f79a0c` (153 commits incl. Harness V2) on the arena branch — merge `881a5439`, 8 conflicts resolved per the manifest; PR to `main` still pending review.
 - [x] **C4** Manifest rows updated for every new downstream file from this session (key pool, Chatbox, `.env.example`, `ACKNOWLEDGMENTS.md`, `routes/chat_routes.py`, `routes/compare/compare_routes.py`, the env-reference generator and its generated page). Keep doing this for the agent team.
 
 ---
@@ -286,6 +293,7 @@ sized for one sitting.
 - [x] Keep `num_retries=0` explicit on every `:free` deployment (Router default is 2) — `build_deployments()` sets it and `Router(num_retries=0)`.
 - [x] Tests: min-interval spacing (stub e2e), deployment shape (`rpd`/`daily_reset_time`/`num_retries`/`rpm`), and `hard_limits` in `describe()`.
 - [x] The `rpd`-budget test: `test_rpd_is_enforced_by_litellm_before_dispatch` in `tests/test_hermes_router_e2e.py` — a stub deployment with `rpd: 2` + `enforce_model_rate_limits`; the third completion raises LiteLLM's `RateLimitError` ("RPD limit=2") and the provider stub sees only two requests (refusal before dispatch).
+- [x] Pick-then-pace (2026-12-30): `HermesRouter.complete` no longer paces every key in the group before dispatch (``acquire()`` records a dispatch, so siblings accumulated phantom reservations and queued their min-intervals). It now probes with the non-reserving `try_acquire`, ranks uncapped/least-wait/least-recently-picked, paces only the chosen key, dispatches directly to that deployment with `num_retries=0`, and fails over per key on key-scoped errors (401/402/403/429). The degraded llm_core path no longer pre-paces either (llm_core paces per attempt). Tests: the pick-then-pace block in `tests/test_hermes_router.py`.
 
 **E2 — One orchestrator surface: route the app path through the same laws** · M · `src/llm_core.py`, `src/key_pool.py`
 - [x] The chat/agent path uses `key_pool` cooldowns but no min-interval. Shipped `src/llm_pacing.py` + `_pace_dispatch()` in `llm_core` (non-stream and stream), per key, for hosts with a published limit (OpenRouter `:free`, NVIDIA NIM, Groq). Local/paid hosts are never paced.
@@ -321,6 +329,7 @@ sized for one sitting.
 **E7 — Reference-project intake (link-only, no vendoring)** · S each · `docs/REFERENCE_PROJECTS.md`
 - [x] `universal-modder` — **integration plan written** (requested 2026-12-14): `docs/UNIVERSAL_MODDER_PLAN.md` (4 phases: recon inventory → reversible patching → MCP-first RE/asset gen → skill pack + agent-team preset). Implementation stays open until approved.
 - [ ] `awesome-freellm-apis` — port its free-provider evidence rules (which key/model/limit came from where) into `src/provider_presets.py` guards.
+  - [x] 2026-12-30: reconciled the Drive free-tier pool reports (5 revisions, 300-character world) with upstream lists in `docs/FREE_TIER_LLM_POOL.md` (probe protocol, quality gates, quota units, conflict table). First guard ported: Groq conservative 10 RPM/100 RPD (was stale-blog 30/1000) in `src/provider_presets.py`. Remaining lanes stay test-first until probed live — no limits hard-coded from reports alone.
 - [ ] `ChatDev` — the role/chat-chain model is already A1–A8; only the "code review loop" nuance is left (done in A7).
 - [ ] `SillyTavern` / `chatbox` — character cards + preset import are the reusable ideas; out of scope until the orchestrator is stable.
 - [ ] `ghidra-mcp` — lazy tool loading + convention enforcement for the MCP layer (pairs with E5).
@@ -348,7 +357,8 @@ The embedded router serves this app's own chat/agent/council traffic and is unch
 this. See `docs/ORACLE_A1_LITELLM_GATEWAY.md` §1 for the isolation boundary.
 
 **F1 — Resolve the image pin before anything else** · S · `docs/LITELLM_PIN_RESEARCH.md`, `tests/test_litellm_pin_advisories.py`
-- [ ] The captured compose pins `ghcr.io/berriai/litellm-database:v1.108.35`. That is **above** the enforced floor (`1.100.4`) but **below** the tested/target version (`1.113.4`), and it was never audited in this repo. Decision needed: bump to `v1.113.4` (tested here) or extend the advisory audit to cover `v1.108.35` and pin it in `tests/test_litellm_pin_advisories.py`.
+- [ ] The captured compose pins `ghcr.io/berriai/litellm-database:v1.108.35`. That is **above** the enforced floor (`1.100.4`) but **below** the tested/target version (`1.113.4`), and it was never audited in this repo. Decision needed: bump to `v1.114.2` (tested here) or extend the advisory audit to cover `v1.108.35` and pin it in `tests/test_litellm_pin_advisories.py`.
+- [x] 2026-12-30 (Odysseus side): re-audit found GHSA-237m-2qxv-ww7c still open at the old 1.100.4 floor (fixed 1.101.0) — floor raised to the pinned/tested **1.114.2** in `src/hermes_pacer.py`, table extended in `tests/test_litellm_pin_advisories.py`, docs updated. Live check: 46 advisories, none patched after 1.108.35 or 1.114.2. The gateway image decision itself is tracked in dionysus.
 - [ ] Re-check the advisory counts and the Oct 21, 2026 incident scope on the deploy date — these are vendor-side facts that go stale.
 - [ ] Verify the image signature on the exact digest with `cosign` before pulling. Never `:latest` / `:main-latest` / `:main-stable`.
 
