@@ -321,6 +321,7 @@ sized for one sitting.
 **E7 — Reference-project intake (link-only, no vendoring)** · S each · `docs/REFERENCE_PROJECTS.md`
 - [x] `universal-modder` — **integration plan written** (requested 2026-12-14): `docs/UNIVERSAL_MODDER_PLAN.md` (4 phases: recon inventory → reversible patching → MCP-first RE/asset gen → skill pack + agent-team preset). Implementation stays open until approved.
 - [ ] `awesome-freellm-apis` — port its free-provider evidence rules (which key/model/limit came from where) into `src/provider_presets.py` guards.
+  - [x] 2026-12-30: reconciled the Drive free-tier pool reports (5 revisions, 300-character world) with upstream lists in `docs/FREE_TIER_LLM_POOL.md` (probe protocol, quality gates, quota units, conflict table). First guard ported: Groq conservative 10 RPM/100 RPD (was stale-blog 30/1000) in `src/provider_presets.py`. Remaining lanes stay test-first until probed live — no limits hard-coded from reports alone.
 - [ ] `ChatDev` — the role/chat-chain model is already A1–A8; only the "code review loop" nuance is left (done in A7).
 - [ ] `SillyTavern` / `chatbox` — character cards + preset import are the reusable ideas; out of scope until the orchestrator is stable.
 - [ ] `ghidra-mcp` — lazy tool loading + convention enforcement for the MCP layer (pairs with E5).
@@ -348,7 +349,8 @@ The embedded router serves this app's own chat/agent/council traffic and is unch
 this. See `docs/ORACLE_A1_LITELLM_GATEWAY.md` §1 for the isolation boundary.
 
 **F1 — Resolve the image pin before anything else** · S · `docs/LITELLM_PIN_RESEARCH.md`, `tests/test_litellm_pin_advisories.py`
-- [ ] The captured compose pins `ghcr.io/berriai/litellm-database:v1.108.35`. That is **above** the enforced floor (`1.100.4`) but **below** the tested/target version (`1.113.4`), and it was never audited in this repo. Decision needed: bump to `v1.113.4` (tested here) or extend the advisory audit to cover `v1.108.35` and pin it in `tests/test_litellm_pin_advisories.py`.
+- [ ] The captured compose pins `ghcr.io/berriai/litellm-database:v1.108.35`. That is **above** the enforced floor (`1.100.4`) but **below** the tested/target version (`1.113.4`), and it was never audited in this repo. Decision needed: bump to `v1.114.2` (tested here) or extend the advisory audit to cover `v1.108.35` and pin it in `tests/test_litellm_pin_advisories.py`.
+- [x] 2026-12-30 (Odysseus side): re-audit found GHSA-237m-2qxv-ww7c still open at the old 1.100.4 floor (fixed 1.101.0) — floor raised to the pinned/tested **1.114.2** in `src/hermes_pacer.py`, table extended in `tests/test_litellm_pin_advisories.py`, docs updated. Live check: 46 advisories, none patched after 1.108.35 or 1.114.2. The gateway image decision itself is tracked in dionysus.
 - [ ] Re-check the advisory counts and the Oct 21, 2026 incident scope on the deploy date — these are vendor-side facts that go stale.
 - [ ] Verify the image signature on the exact digest with `cosign` before pulling. Never `:latest` / `:main-latest` / `:main-stable`.
 

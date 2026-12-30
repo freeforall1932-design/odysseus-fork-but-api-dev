@@ -1,6 +1,11 @@
 """Hermes router: degraded fallback, PII scrub, slug validation, status."""
+import inspect
+from types import SimpleNamespace
+
+import pytest
+
 from src.hermes_pii import contains_pii, scrub_messages, scrub_text
-from src.hermes_router import HermesRouter, litellm_status
+from src.hermes_router import HermesRouter, gateway_config, litellm_status, serve_gateway
 
 
 # Assembled at runtime so the detector-shaped literal never appears in the
@@ -108,8 +113,80 @@ def test_pii_scrub_messages_redacts_keys_and_preserves_tuples():
     assert cleaned[1]["content"] == ("[EMAIL]", 42)
 
 
+def _fake_autofill():
+    nvidia = [FAKE_NVIDIA_KEY, "nvapi-secondkey12345678"]
+    or_key = "sk-or-fakeopenrouterkey1234"
+    deployments = [
+        {"model_name": "hermes-tier-a",
+         "litellm_params": {"model": "openai/x", "api_key": nvidia[0]}},
+        {"model_name": "hermes-tier-a",
+         "litellm_params": {"model": "openai/y", "api_key": nvidia[1]}},
+        {"model_name": "hermes-tier-a",
+         "litellm_params": {"model": "openai/z:free", "api_key": or_key}},
+    ]
+    return SimpleNamespace(deployments=deployments, fallbacks={},
+                           nvidia_keys=nvidia, openrouter_key=or_key)
+
+
+def test_gateway_config_redacts_keys_to_env_refs():
+    af = _fake_autofill()
+    cfg = gateway_config(autofill=af)
+    blob = str(cfg)
+    assert FAKE_NVIDIA_KEY not in blob
+    assert "nvapi-secondkey12345678" not in blob
+    assert "sk-or-fakeopenrouterkey1234" not in blob
+    refs = [d["litellm_params"]["api_key"] for d in cfg["model_list"]]
+    assert refs == ["os.environ/NVIDIA_API_KEY",
+                    "os.environ/NVIDIA_API_KEY_2",
+                    "os.environ/OPENROUTER_API_KEY"]
+    # The in-process router config must not be mutated by rendering.
+    assert af.deployments[0]["litellm_params"]["api_key"] == FAKE_NVIDIA_KEY
+    assert cfg["general_settings"]["master_key"] == "os.environ/LITELLM_MASTER_KEY"
+
+
+def test_gateway_config_refuses_non_env_key():
+    af = _fake_autofill()
+    af.deployments[0]["litellm_params"]["api_key"] = "some-other-secret"
+    with pytest.raises(ValueError, match="not present in the environment"):
+        gateway_config(autofill=af)
+
+
+def test_serve_gateway_defaults_to_loopback():
+    sig = inspect.signature(serve_gateway)
+    assert sig.parameters["host"].default == "127.0.0.1"
+    assert sig.parameters["port"].default == 4000
+
+
+async def test_serve_gateway_refuses_without_master_key(monkeypatch):
+    monkeypatch.delenv("LITELLM_MASTER_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="LITELLM_MASTER_KEY"):
+        await serve_gateway()
+
+
+async def test_serve_gateway_cleans_up_temp_config(monkeypatch):
+    import subprocess
+    from pathlib import Path
+
+    monkeypatch.setenv("LITELLM_MASTER_KEY", "sk-test-master-key-1234567890")
+    seen = {}
+
+    def fake_run(cmd, check=False):
+        cfg_path = cmd[cmd.index("--config") + 1]
+        seen["path"] = Path(cfg_path)
+        seen["text"] = seen["path"].read_text(encoding="utf-8")
+        seen["cmd"] = cmd
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr("src.hermes_router.gateway_config",
+                        lambda: gateway_config(autofill=_fake_autofill()))
+    await serve_gateway()
+    assert not seen["path"].exists()  # temp config always deleted
+    assert FAKE_NVIDIA_KEY not in seen["text"]  # env refs only, no plaintext
+    assert "--host" in seen["cmd"] and "127.0.0.1" in seen["cmd"]
+
+
 async def test_complete_without_keys_raises():
-    import pytest
     router = HermesRouter()
     # With no keys the degraded path must raise a clear error, not hang.
     try:

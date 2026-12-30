@@ -7,7 +7,7 @@ Prints, in order, only what decides whether the Hermes harness can run:
    the ``soupsieve>=4.0.0`` floor needs >= 3.11.5).
 2. Which Hermes keys exist in ``.env`` / the environment, masked (never a
    full key), and how many NVIDIA keys (round-robin pool).
-3. The litellm version versus the security floor (``>= 1.100.4``), and
+3. The litellm version versus the security floor (``>= 1.114.2``), and
    whether the harness will use the in-process Router or fall back to
    ``llm_core``.
 4. The pacer settings the app will actually use (rpm / min-interval /

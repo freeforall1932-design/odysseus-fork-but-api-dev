@@ -31,11 +31,15 @@ OPENROUTER_FREE_DAILY_CAP_HIGH = 1000     # >= $10 credits
 # LiteLLM security pin (spec §1): never resolve to 1.82.7 / 1.82.8.
 # The mandated floor 1.82.9 is the *minimum*; it still admits 20 published
 # advisories (4 critical, incl. SSTI in /prompts/test and MCP auth bypass).
-# LITELLM_MIN_SAFE_VERSION is the floor with no known open advisory — the
-# newest fix in the advisory database is GHSA-7hp6-4w63-5g45 (1.100.4).
+# LITELLM_MIN_SAFE_VERSION is aligned with the floor actually pinned in
+# requirements.txt (>=1.114.2), not merely the oldest clean release: the
+# earlier 1.100.4 floor still admitted GHSA-237m-2qxv-ww7c (semantic-cache
+# cross-tenant responses, fixed in 1.101.0), which the advisory audit had
+# missed, and 1.101.x-1.103.x sit inside GHSA-7hp6-4w63-5g45 backport
+# windows. A single floor at the tested pin removes that whole class.
 # tests/test_litellm_pin_advisories.py fails if this drifts.
 LITELLM_MIN_VERSION = "1.82.9"
-LITELLM_MIN_SAFE_VERSION = "1.100.4"
+LITELLM_MIN_SAFE_VERSION = "1.114.2"
 LITELLM_COMPROMISED = ("1.82.7", "1.82.8")
 
 
@@ -374,8 +378,9 @@ def describe_registry() -> Dict:
 def litellm_version_ok(version: Optional[str]) -> bool:
     """True when ``version`` satisfies the hardened security pin.
 
-    Requires ``>= LITELLM_MIN_SAFE_VERSION`` (1.100.4) — the mandated 1.82.9
-    floor admits 20 published advisories — and never the compromised
+    Requires ``>= LITELLM_MIN_SAFE_VERSION`` (1.114.2, the pinned/tested
+    floor) — the mandated 1.82.9 floor admits 20 published advisories and
+    1.100.4 still admitted GHSA-237m-2qxv-ww7c — and never the compromised
     ``1.82.7`` / ``1.82.8`` builds.
 
     ``None`` (litellm not installed) is *not* ok — callers fall back to the

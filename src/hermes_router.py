@@ -8,13 +8,16 @@ Wraps ``litellm.Router`` (embedded, no separate proxy process) with:
 * PII scrubber hook before every dispatch (``hermes_pii``);
 * ``num_retries=0`` on ``:free`` deployments (a 429 must not burn quota);
 * graceful fallback to Odysseus ``llm_core`` when litellm is missing or
-  below the security pin (``>= LITELLM_MIN_SAFE_VERSION``, 1.100.4; never
+  below the security pin (``>= LITELLM_MIN_SAFE_VERSION``, 1.114.2; never
   the compromised 1.82.7/1.82.8, and not the 1.82.9 floor either).
 
 Optional OpenAI-compatible local gateway mode: :func:`serve_gateway`
-starts ``litellm proxy``-style serving on ``0.0.0.0:4000`` (Windows 11
-friendly) so other tools (Hermes app, ChatDev, SillyTavern) can point at
-one paced doorway instead of hammering providers directly.
+starts ``litellm proxy``-style serving on ``127.0.0.1:4000`` by default
+(localhost only — put TLS/a reverse proxy in front before any wider bind)
+so other tools (Hermes app, ChatDev, SillyTavern) can point at
+one paced doorway instead of hammering providers directly. The rendered
+config references keys as ``os.environ/…`` and is deleted on exit; it
+never contains plaintext provider keys.
 
 All keys come from ``.env`` via ``hermes_models.autofill_from_env()`` —
 auto-fill, no manual YAML when the task can be completed automatically.
@@ -23,7 +26,10 @@ auto-fill, no manual YAML when the task can be completed automatically.
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
+import os
+from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from src.hermes_models import (
@@ -333,22 +339,73 @@ def _response_text(resp: Any) -> str:
 # Optional local gateway (OpenAI-compatible, paced doorway for other tools)
 # ---------------------------------------------------------------------------
 
+def _env_ref_for_key(api_key: str, af) -> str:
+    """Map a deployment's plaintext key back to its ``os.environ/NAME`` ref.
+
+    Gateway mode must never write provider keys into the rendered YAML
+    (that file lives on disk for the proxy's lifetime, and previously was
+    never deleted). Keys that did not come from the environment cannot be
+    represented safely, so this fails closed instead of leaking them.
+    """
+    if af is not None and af.openrouter_key and api_key == af.openrouter_key:
+        return "os.environ/OPENROUTER_API_KEY"
+    for i, key in enumerate(getattr(af, "nvidia_keys", []) or []):
+        if api_key == key:
+            name = "NVIDIA_API_KEY" if i == 0 else f"NVIDIA_API_KEY_{i + 1}"
+            return f"os.environ/{name}"
+    raise ValueError(
+        "gateway_config: a deployment key is not present in the "
+        "environment (NVIDIA_API_KEY[_N] / OPENROUTER_API_KEY); refusing "
+        "to write plaintext key material into gateway config")
+
+
 def gateway_config(autofill=None) -> Dict[str, Any]:
-    """LiteLLM proxy config dict for ``litellm --config`` gateway mode."""
+    """LiteLLM proxy config dict for ``litellm --config`` gateway mode.
+
+    Every ``api_key`` is rendered as an ``os.environ/…`` reference (the
+    child proxy process inherits this process's environment), so the
+    config dict — and any file rendered from it — contains no secrets.
+    """
     af = autofill or autofill_from_env()
-    return {"model_list": af.deployments, "fallbacks": af.fallbacks,
+    deployments = copy.deepcopy(af.deployments)
+    for dep in deployments:
+        params = dep.get("litellm_params") or {}
+        if params.get("api_key"):
+            params["api_key"] = _env_ref_for_key(params["api_key"], af)
+    return {"model_list": deployments, "fallbacks": af.fallbacks,
             "general_settings": {"master_key": "os.environ/LITELLM_MASTER_KEY"}}
 
 
-async def serve_gateway(host: str = "0.0.0.0", port: int = 4000) -> None:  # pragma: no cover
-    """Serve the paced gateway (blocking; run in a thread/process)."""
+async def serve_gateway(host: str = "127.0.0.1", port: int = 4000) -> None:
+    """Serve the paced gateway (blocking; run in a thread/process).
+
+    Binds loopback by default. Refuses to start without a real
+    ``LITELLM_MASTER_KEY`` in the environment (the proxy would otherwise
+    have no admin auth), and always deletes the rendered temp config —
+    which contains only ``os.environ/…`` references — on exit.
+    """
     import subprocess
     import sys
     import tempfile
     import yaml  # type: ignore
+    master_key = (os.environ.get("LITELLM_MASTER_KEY") or "").strip()
+    if not master_key or "CHANGE_ME" in master_key:
+        raise RuntimeError(
+            "serve_gateway: set a strong LITELLM_MASTER_KEY in the "
+            "environment first (e.g. sk-$(openssl rand -hex 32)); "
+            "refusing to start an unauthenticated gateway")
     cfg = gateway_config()
-    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as fh:
-        yaml.safe_dump(cfg, fh)
-        path = fh.name
-    subprocess.run([sys.executable, "-m", "litellm", "--config", path,
-                    "--host", host, "--port", str(port)], check=True)
+    path: Optional[Path] = None
+    try:
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".yaml", delete=False) as fh:
+            yaml.safe_dump(cfg, fh)
+            path = Path(fh.name)
+        subprocess.run([sys.executable, "-m", "litellm", "--config", str(path),
+                        "--host", host, "--port", str(port)], check=True)
+    finally:
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("serve_gateway: could not delete temp config %s", path)

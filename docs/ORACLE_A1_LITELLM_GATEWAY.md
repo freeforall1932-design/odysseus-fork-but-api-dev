@@ -49,14 +49,14 @@ Against it:
 
 | Version | Open advisories | Status in this repo |
 |---|---|---|
-| `1.100.4` | 0 | **enforced floor** (`LITELLM_MIN_SAFE_VERSION`) |
+| `1.100.4` | ~~0~~ 1 (corrected 2026-12-30: GHSA-237m, fixed 1.101.0) | superseded floor |
 | `1.108.35` | not audited in this repo | **above the floor, below the tested version** |
-| `1.113.4` | 0 | **tested / target** — the branch ships it, e2e suite runs on it |
+| `1.114.2` | 0 | **enforced floor / tested target** — `requirements.txt` pin, `LITELLM_MIN_SAFE_VERSION` |
 
 So `v1.108.35` is **not** a known-bad pin — it is simply not a version this repo has audited
 or tested. Two things follow:
 
-1. **Pick deliberately (Track F1).** Either bump the gateway image to `v1.113.4` (the version
+1. **Pick deliberately (Track F1).** Either bump the gateway image to `v1.114.2` (the version
    this repo actually exercises) or extend the advisory audit to cover `v1.108.35` and add it
    to `tests/test_litellm_pin_advisories.py`. "It's a different deployment" is not a reason to
    ship an unaudited version of the same package.

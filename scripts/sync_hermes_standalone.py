@@ -117,7 +117,7 @@ class StandaloneFallbackUnavailable(RuntimeError):
 
 def _unavailable(*_args: Any, **_kwargs: Any):
     raise StandaloneFallbackUnavailable(
-        "litellm is required in standalone mode: pip install 'litellm>=1.100.4'"
+        "litellm is required in standalone mode: pip install 'litellm>=1.114.2'"
     )
 
 

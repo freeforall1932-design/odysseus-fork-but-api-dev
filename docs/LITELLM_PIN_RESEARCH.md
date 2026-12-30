@@ -4,9 +4,11 @@
 `1.82.7`/`1.82.8` releases. **Question from the operator:** which pin is actually better for
 "a working multi-API orchestrator and council"?
 
-Short answer: **`>=1.100.4` (what the branch ships)**, with the caveat that the real planning
-number is higher still — `>=1.113.4` — and that our own pacer is *not* redundant with LiteLLM's
-limit handling. Evidence below, all checked on 2026-12-14.
+Short answer: **`>=1.114.2` (pinned/tested floor, what the branch ships)** — the earlier
+`>=1.100.4` recommendation below was superseded 2026-12-30 when a re-audit found
+GHSA-237m-2qxv-ww7c (fixed in 1.101.0) still open at 1.100.4; see \u00a72 correction.
+Our own pacer is *not* redundant with LiteLLM's limit handling. Evidence below,
+checked 2026-12-14 and re-checked 2026-12-30.
 
 ---
 
@@ -39,12 +41,15 @@ open at each version:
 | `1.84.0` | 3 | 1 high |
 | `1.88.6` | 1 | high — local file read via `vertex_ai_credentials` |
 | `1.96.2` | 1 | high — privilege escalation via salt-key reuse, fixed `1.100.4` |
-| **`1.100.4`** | **0** | — |
-| `1.113.4` (current latest) | 0 | — |
+| `1.100.4` | ~~0~~ **1 (corrected 2026-12-30)** | high — semantic-cache cross-tenant responses (GHSA-237m-2qxv-ww7c), fixed `1.101.0`; missed by the 2026-12-14 snapshot |
+| `1.113.4` | 0 | — |
+| **`1.114.2` (pinned/tested floor)** | **0** | — (also skips every GHSA-7hp6 backport window in 1.101–1.103) |
+| `1.116.0` (latest stable, 2026-12-29) | 0 | — not yet exercised by this repo's e2e suite |
 
-So the branch's `LITELLM_MIN_SAFE_VERSION = "1.100.4"` is the **oldest** version with a clean
-advisory record, and `litellm_version_ok()` refuses anything below it plus the two compromised
-builds. `tests/test_litellm_pin_advisories.py` pins that table offline, so the next advisory
+So the branch's `LITELLM_MIN_SAFE_VERSION` is now **`"1.114.2"`**, aligned with the
+`requirements.txt` pin rather than the oldest clean release, and `litellm_version_ok()`
+refuses anything below it plus the two compromised builds.
+`tests/test_litellm_pin_advisories.py` pins that table offline, so the next advisory
 forces a deliberate decision instead of a silent drift.
 
 ## 3. Why not just pin the newest (1.113.4)?
@@ -60,9 +65,10 @@ this codebase's evidence lives:
   `rpd`/`tpd`). Pin the floor low enough to install on a stale Windows box, then let
   `pip install -U` land on latest where the tests run.
 
-**Recommendation:** `litellm>=1.100.4` as the enforced floor (shipped), with
-`litellm>=1.113.4` documented as the tested/target version, and the compromise blocklist
-permanent.
+**Recommendation (updated 2026-12-30):** `litellm>=1.114.2` as the enforced floor
+(shipped in `requirements.txt` and `hermes-lite-harness/requirements.txt`), with the
+compromise blocklist permanent. `1.116.0` is advisory-clean but untested here — bump
+only with an e2e run.
 
 ## 4. Is our pacer redundant with `litellm.Router`? (partly — and that changes Track B)
 

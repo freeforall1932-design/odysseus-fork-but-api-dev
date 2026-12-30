@@ -73,9 +73,9 @@ PRESETS: tuple = (
     ProviderPreset(
         "groq", "Groq", "https://api.groq.com/openai/v1",
         key_prefixes=("gsk_",), key_url="https://console.groq.com/keys",
-        note="Permanent free tier (published per-model RPM/RPD/TPM/TPD; e.g. 30 RPM/1K RPD/8K TPM/200K TPD). No training on data; strongest new free candidate.",
-        free_evidence="eligible", guard_rpm=30, guard_rpd=1000,
-        guard_note="Encode per-model RPD/TPD as budget; 1–2 in-flight; x-ratelimit + retry-after on 429.",
+        note="Permanent free tier (published per-model RPM/RPD/TPM/TPD; official console docs for gpt-oss/qwen3.8-class models read 10 RPM/100 RPD/8K TPM/200K TPD — older posts citing 30 RPM/1K RPD are stale, verify on the org limits page). No training on data; strongest new free candidate.",
+        free_evidence="eligible", guard_rpm=10, guard_rpd=100,
+        guard_note="Plan to the conservative official limits (10 RPM/100 RPD per org), not blog numbers; encode per-model RPD/TPD as budget; 1–2 in-flight; x-ratelimit + retry-after on 429.",
     ),
     ProviderPreset(
         "mistral", "Mistral", "https://api.mistral.ai/v1",
