@@ -435,8 +435,8 @@ docker compose logs odysseus | grep -E 'ChromaDB|MemoryVectorStore|DEGRADED'
 ```
 
 **macOS details.** `start-macos.sh` installs Homebrew deps, creates the venv,
-runs setup, and starts uvicorn on port `7860` because AirPlay often holds
-`7000`. Cookbook serves local models on Metal with MLX (`mlx-lm` / `mlx-vlm`),
+runs setup, and starts uvicorn on port `7860` because AirPlay often holds port
+`7000` on macOS — a fact about AirPlay, not about Odysseus. Cookbook serves local models on Metal with MLX (`mlx-lm` / `mlx-vlm`),
 llama.cpp, or Ollama, including the two MLX versions of Ajax (`Ajax-9B-MLX-4bit`
 and `Ajax-9B-MLX-8bit`). vLLM and SGLang are CUDA/ROCm-only and do not run on
 macOS.
