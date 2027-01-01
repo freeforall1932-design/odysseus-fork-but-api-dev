@@ -50,7 +50,7 @@ from src.constants import (
     WORKSPACE_MOUNT,
 )
 from src.path_confinement import canonical_root, confine, is_inside
-from src.tool_utils import _truncate, clip_middle, get_mcp_manager
+from src.tool_utils import _truncate, clip_middle
 from src.tool_types import ToolBlock
 from src.agent_runtime.resource_binding import (
     NATIVE_FILESYSTEM_TOOLS, active_resource_operation, bind_resource_operation,
@@ -860,7 +860,6 @@ def _path_within_conservative(resolved: str, root: str) -> bool:
 
 def _in_shared_workspace(resolved: str) -> bool:
     """Whether a real path is the shared default workspace or lies in it."""
-    from src.constants import DATA_DIR
     return _path_within(resolved, os.path.join(os.path.realpath(DATA_DIR), "workspace"))
 
 
@@ -988,7 +987,7 @@ def require_not_own_code(resolved: str) -> None:
 
     The data directory has rules of its own (``_is_app_state_path``).
     """
-    from src.constants import BASE_DIR, DATA_DIR
+    from src.constants import BASE_DIR
     if (_path_within_conservative(resolved, os.path.realpath(BASE_DIR))
             and not _path_within(resolved, os.path.realpath(DATA_DIR))):
         raise ValueError("this file belongs to the running Odysseus installation, which tools can read but not "

@@ -49,7 +49,6 @@ from src.context_compactor import (
     start_with_user_message,
     trim_for_context,
 )
-from src.ajax_model import is_ajax_model
 from src.chat_helpers import coerce_message_and_session
 from src.endpoint_resolver import normalize_base as _normalize_base, build_chat_url
 from src.foreground_model_routing import (
