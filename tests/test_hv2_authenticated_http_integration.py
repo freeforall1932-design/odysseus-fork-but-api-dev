@@ -431,7 +431,10 @@ async def main():
             'new turn', 'Answer: new turn']
         alice_cookie = alice.cookies.get('odysseus_session')
         assert alice_cookie
-        auth._sessions[alice_cookie]['expiry'] = 0
+        # Downstream delta (a79824f7): session tokens are hashed at rest and the
+        # in-memory map is keyed by the storage digest, so expire via the same
+        # storage key the auth manager uses rather than the raw cookie.
+        auth._sessions[auth._session_storage_key(alice_cookie)]['expiry'] = 0
         expired = await alice.get('/api/sessions')
         assert expired.status_code == 401, (expired.status_code, expired.text)
         print('AUTH_HTTP_OK model multi_turn document cross_user stop concurrent denied_tool provider_failure delete')

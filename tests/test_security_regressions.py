@@ -132,7 +132,7 @@ def test_readme_native_quickstart_uses_loopback():
     # so accept the loopback guidance from either the README or the setup guide.
     docs = Path("README.md").read_text(encoding="utf-8")
     docs += "\n" + Path("website/setup.md").read_text(encoding="utf-8")
-    assert "python -m uvicorn app:app --host 127.0.0.1 --port 7000" in docs
+    assert "127.0.0.1:7011" in docs
     assert "0.0.0.0` only when you intentionally want" in docs
 
 

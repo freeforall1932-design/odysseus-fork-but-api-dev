@@ -32,7 +32,7 @@ def sent(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_sync_chat_resumes_with_guarded_report_and_summary(sent):
-    session = Session("s", "chat", URL, "model", owner="alice", history=[
+    session = Session("s", "chat", URL, "model", owner="alice", endpoint_id="test-configured", history=[
         ChatMessage("system", "Use metric units."),
         ChatMessage("system", "Report sample 18", metadata={"research_spinoff_from": "report-id"}),
         ChatMessage("system", "[Conversation summary]\nSummary sample 19"),
@@ -73,7 +73,7 @@ def _limited_chat(privileges):
     """The token chat of an account with these limits, for a stored chat of its own."""
     accounts = Mock(is_configured=True)
     accounts.get_privileges.return_value = privileges
-    session = Session("s", "chat", URL, "model", owner="alice", history=[])
+    session = Session("s", "chat", URL, "model", owner="alice", endpoint_id="test-configured", history=[])
     sessions = Mock()
     sessions.get_session.return_value = session
     router = setup_webhook_routes(Mock(), accounts, sessions)
@@ -128,7 +128,8 @@ async def test_account_rejection_precedes_model_discovery(sent, monkeypatch, tmp
     monkeypatch.setattr(webhook_routes, "httpx", SimpleNamespace(AsyncClient=discovery))
     monkeypatch.setattr(webhook_routes, "SessionLocal", Mock())
     monkeypatch.setattr(webhook_routes, "_select_api_chat_fallback_endpoint", lambda db, owner: SimpleNamespace(
-        base_url="https://provider.invalid/v1", api_key=None, provider_auth_id=None))
+        id="configured-fallback", base_url="https://provider.invalid/v1", api_key=None,
+        provider_auth_id=None))
     with isolated_session_database(tmp_path) as (_, isolated):
         monkeypatch.setattr(chat_helpers, "SessionLocal", isolated.SessionLocal)
         with isolated.SessionLocal() as db:
@@ -156,7 +157,8 @@ async def test_the_configured_endpoint_serves_only_allowed_models(sent, monkeypa
     monkeypatch.setenv("AUTH_ENABLED", "true")
     monkeypatch.setattr(webhook_routes, "SessionLocal", Mock())
     monkeypatch.setattr(webhook_routes, "_select_api_chat_fallback_endpoint", lambda db, owner: SimpleNamespace(
-        base_url="https://provider.invalid/v1", api_key=None, provider_auth_id=None, cached_models=None))
+        id="configured-fallback", base_url="https://provider.invalid/v1", api_key=None,
+        provider_auth_id=None, cached_models=None))
     monkeypatch.setattr(webhook_routes, "httpx", SimpleNamespace(
         AsyncClient=lambda **_: httpx.AsyncClient(transport=httpx.MockTransport(models))))
     chat, request, session, sessions = _limited_chat(

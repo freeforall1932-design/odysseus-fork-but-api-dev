@@ -82,7 +82,7 @@ python app.py
 
 Then open http://127.0.0.1:7011 and sign in (the port comes from `APP_PORT`,
 default `7011`). `./install.sh` is safe to re-run, warns about the
-[October 2026 eMudhra CA incident](docs/tls-trust.md) instead of aborting on it,
+[October 2026 eMudhra CA incident](https://github.com/odysseus-dev/odysseus/blob/dev/docs/tls-trust.md) instead of aborting on it,
 and `--dev` / `--optional` install the test and OCR/PDF extras.
 
 <details>

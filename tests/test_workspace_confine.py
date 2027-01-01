@@ -290,7 +290,12 @@ async def test_subprocess_cwd_is_workspace_e2e(ws, admin):
     """python tool runs with cwd = workspace (OS-agnostic probe)."""
     _, r = await execute_tool_block(_block("python", "import os; print(os.getcwd())"), owner="a", workspace=ws)
     assert r["exit_code"] == 0
-    expected_cwd = "/workspace" if "filesystem" in r["containment"]["enforced"] else ws
+    confinement = r["containment"]
+    # bwrap bind-mounts the workspace at /workspace; landlock enforces the
+    # filesystem rules in place and does not remap the path (see
+    # src.containment.mounts_workspace).
+    workspace_mounted = "filesystem" in confinement["enforced"] and confinement.get("mechanism") != "landlock"
+    expected_cwd = "/workspace" if workspace_mounted else ws
     assert os.path.realpath(r["output"].strip()) == os.path.realpath(expected_cwd)
 
 

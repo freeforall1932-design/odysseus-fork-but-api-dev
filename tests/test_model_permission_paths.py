@@ -72,7 +72,7 @@ def settings(**values):
 
 def chat(name, model, owner="bob"):
     session = chats.create_session(session_id=name, name=name, endpoint_url=URL + "/chat/completions", model=model,
-                                   rag=False, owner=owner, headers={})
+                                   rag=False, owner=owner, headers={}, endpoint_id="shared")
     for number in range(5):
         session.add_message(ChatMessage("user", f"Question {number}"))
         session.add_message(ChatMessage("assistant", f"Answer {number}"))

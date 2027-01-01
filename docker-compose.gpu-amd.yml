@@ -57,6 +57,10 @@ services:
       - LOCALHOST_BYPASS=${LOCALHOST_BYPASS:-false}
       - COMPANION_BASE_URL=${COMPANION_BASE_URL:-}
       - APP_BIND=${APP_BIND:-127.0.0.1}
+      # Published host port, passed through so browser-facing URLs (OAuth
+      # redirect base, companion pairing) resolve the address the browser can
+      # actually reach. Not the container's bind port (always 7000).
+      - APP_PORT=${APP_PORT:-7011}
       - ODYSSEUS_ADMIN_USER=${ODYSSEUS_ADMIN_USER:-admin}
       - ODYSSEUS_ADMIN_PASSWORD=${ODYSSEUS_ADMIN_PASSWORD:-}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost,http://127.0.0.1}
