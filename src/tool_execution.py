@@ -860,6 +860,7 @@ def _path_within_conservative(resolved: str, root: str) -> bool:
 
 def _in_shared_workspace(resolved: str) -> bool:
     """Whether a real path is the shared default workspace or lies in it."""
+    from src.constants import DATA_DIR  # noqa: F811 -- local re-import: tests patch src.constants.DATA_DIR
     return _path_within(resolved, os.path.join(os.path.realpath(DATA_DIR), "workspace"))
 
 
@@ -987,7 +988,7 @@ def require_not_own_code(resolved: str) -> None:
 
     The data directory has rules of its own (``_is_app_state_path``).
     """
-    from src.constants import BASE_DIR
+    from src.constants import BASE_DIR, DATA_DIR  # noqa: F811 -- local re-import: tests patch src.constants.DATA_DIR
     if (_path_within_conservative(resolved, os.path.realpath(BASE_DIR))
             and not _path_within(resolved, os.path.realpath(DATA_DIR))):
         raise ValueError("this file belongs to the running Odysseus installation, which tools can read but not "

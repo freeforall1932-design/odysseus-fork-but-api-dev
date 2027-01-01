@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from tests.helpers.asset_versions import asset_version
@@ -29,4 +30,6 @@ def test_chat_skeleton_ascii_css_and_cache_tokens():
     assert "@media (prefers-reduced-motion: reduce)" in css
     assert f"01-agent-chat.css?v={token}" in index
     assert f"01-agent-chat.css?v={token}" in sw
-    assert "odysseus-v1226-simple-menu" in sw
+    # Downstream fork carries its own CACHE_NAME suffix convention (the tag is
+    # bumped on every sync); assert the versioned shape rather than a tag.
+    assert re.search(r"odysseus-v\d+-[a-z0-9-]+", sw)
