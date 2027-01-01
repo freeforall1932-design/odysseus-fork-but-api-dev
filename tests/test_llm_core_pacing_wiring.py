@@ -101,7 +101,7 @@ def test_unpaced_host_is_not_paced(monkeypatch, paced):
     asyncio.run(llm_core.llm_call_async(
         "http://localhost:11434/v1/chat/completions", MODEL,
         [{"role": "user", "content": "hi"}],
-        headers={"Authorization": "Bearer local"}, max_retries=1,
+        headers={"Authorization": "Bearer local"}, max_retries=1, stream=False,
     ))
     assert posted  # the call happened
     assert not paced, "local endpoints must not gain pacing latency"

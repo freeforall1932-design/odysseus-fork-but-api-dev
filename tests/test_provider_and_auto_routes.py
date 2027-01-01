@@ -484,7 +484,7 @@ def test_auto_hint_mirrors_agent_mode_workspace_heuristic():
     built. Keeping the regex literals identical prevents the two from drifting apart.
     """
     source = _CHAT_JS.read_text(encoding="utf-8")
-    helper = _chat_js_block(source, "function detectWorkspaceAgentIntent(", "const RESEARCH_SVG")
+    helper = _chat_js_block(source, "function detectWorkspaceAgentIntent(", "// Inline chat images share")
     agent_mode = _chat_js_block(source, "const _messageText = String(msg || '');", "const workspaceAgentIntent =")
     helper_regexes = _regex_literals(helper)
     agent_mode_regexes = _regex_literals(agent_mode)

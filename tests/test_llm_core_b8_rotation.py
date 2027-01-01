@@ -127,7 +127,7 @@ def test_nonstream_200_quota_error_rotates(monkeypatch, policy_rotate):
     })
     result = asyncio.run(llm_core.llm_call_async(
         URL, MODEL, [{"role": "user", "content": "hi"}],
-        headers=dict(HEADERS1), max_retries=3,
+        headers=dict(HEADERS1), max_retries=3, stream=False,
     ))
     assert result == "ok"
     assert posted_auths == [f"Bearer {KEY1}", f"Bearer {KEY2}"]
@@ -143,7 +143,7 @@ def test_nonstream_200_balance_error_rotates(monkeypatch, policy_rotate):
     })
     result = asyncio.run(llm_core.llm_call_async(
         URL, MODEL, [{"role": "user", "content": "hi"}],
-        headers=dict(HEADERS1), max_retries=3,
+        headers=dict(HEADERS1), max_retries=3, stream=False,
     ))
     assert result == "ok"
     assert posted_auths == [f"Bearer {KEY1}", f"Bearer {KEY2}"]
@@ -161,7 +161,7 @@ def test_nonstream_200_auth_error_rotates(monkeypatch, policy_rotate):
     })
     result = asyncio.run(llm_core.llm_call_async(
         URL, MODEL, [{"role": "user", "content": "hi"}],
-        headers=dict(HEADERS1), max_retries=3,
+        headers=dict(HEADERS1), max_retries=3, stream=False,
     ))
     assert result == "ok"
     assert posted_auths == [f"Bearer {KEY1}", f"Bearer {KEY2}"]
@@ -179,7 +179,7 @@ def test_nonstream_200_validation_error_does_not_rotate(monkeypatch, policy_rota
     with pytest.raises(HTTPException) as exc:
         asyncio.run(llm_core.llm_call_async(
             URL, MODEL, [{"role": "user", "content": "hi"}],
-            headers=dict(HEADERS1), max_retries=3,
+            headers=dict(HEADERS1), max_retries=3, stream=False,
         ))
     assert exc.value.status_code == 400
     assert "max_tokens" in exc.value.detail

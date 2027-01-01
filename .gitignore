@@ -26,6 +26,7 @@ secrets.env.*
 
 # Data — all user data stays local
 data/
+/cookbook-data/
 # Per-worktree runtime state written by `odysseus dev` (its own data dir,
 # logs and stop handle) — disposable, and never shared between checkouts.
 .odysseus-dev/
@@ -133,3 +134,11 @@ _scratch/
 # planning/Odysseus API model team kit/ (issue #1; see
 # ZIP_EVALUATION_AND_SYNC_REPORT.md). Keep the archive out of the source tree.
 /Odysseus API model team kit.zip
+# Local scratch, test artifacts, and editor backups
+*.bak
+*.bak-*
+*.bak_*
+/data
+/test_memdedup.py
+/PLAN_*.md
+/HANDOFF_*.md

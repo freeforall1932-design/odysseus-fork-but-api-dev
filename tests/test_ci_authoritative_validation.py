@@ -116,11 +116,16 @@ def test_dependency_review_audits_requirement_sets_independently_and_combined():
     ).read_text()
 
     # Downstream divergence from upstream: the fork audits every requirement
-    # set independently plus dev+optional combined, but in aggregate
-    # advisory form (``|| audit_status=1``) rather than upstream's
-    # per-command ``--strict`` — ``--strict`` also fails on unpinned ranges,
-    # which this repository intentionally uses.
-    assert "pip-audit -r requirements.txt || audit_status=1" in workflow
-    assert "pip-audit -r requirements-dev.txt || audit_status=1" in workflow
-    assert "pip-audit -r requirements-optional.txt || audit_status=1" in workflow
-    assert "pip-audit -r requirements-dev.txt -r requirements-optional.txt || audit_status=1" in workflow
+    # set independently plus dev+optional combined, and aggregates the exit
+    # status so all files get scanned, but upstream's --strict flag is kept so
+    # real findings surface; only the documented Pillow advisory is ignored.
+    assert "pip-audit -r requirements.txt --strict --ignore-vuln GHSA-rr9w-vmjp-9cg9 || audit_status=1" in workflow
+    assert "pip-audit -r requirements-dev.txt --strict --ignore-vuln GHSA-rr9w-vmjp-9cg9 || audit_status=1" in workflow
+    assert "pip-audit -r requirements-optional.txt --strict --ignore-vuln GHSA-rr9w-vmjp-9cg9 || audit_status=1" in workflow
+    assert "pip-audit -r requirements-dev.txt -r requirements-optional.txt --strict --ignore-vuln GHSA-rr9w-vmjp-9cg9 || audit_status=1" in workflow
+    assert "set +e" in workflow
+    assert 'exit "$audit_status"' in workflow
+
+    ignored = re.findall(r"--ignore-vuln\s+(\S+)", workflow)
+    assert ignored == ["GHSA-rr9w-vmjp-9cg9"] * 4
+
