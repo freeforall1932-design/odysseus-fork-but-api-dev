@@ -19,6 +19,7 @@ from src.hermes_pacer import (
 # Assembled at runtime so the detector-shaped literal never appears in the
 # tree (the secret-scan gate flags it); the scrubber still sees the real shape.
 FAKE_NVIDIA_KEY = "nvapi-" + "abcdefgh12345678"
+FAKE_NVIDIA_KEY_2 = "nvapi-" + "secondkey12345678"
 
 
 def test_litellm_status_shape():
@@ -122,7 +123,7 @@ def test_pii_scrub_messages_redacts_keys_and_preserves_tuples():
 
 
 def _fake_autofill():
-    nvidia = [FAKE_NVIDIA_KEY, "nvapi-secondkey12345678"]
+    nvidia = [FAKE_NVIDIA_KEY, FAKE_NVIDIA_KEY_2]
     or_key = "sk-or-fakeopenrouterkey1234"
     deployments = [
         {"model_name": "hermes-tier-a",
@@ -141,7 +142,7 @@ def test_gateway_config_redacts_keys_to_env_refs():
     cfg = gateway_config(autofill=af)
     blob = str(cfg)
     assert FAKE_NVIDIA_KEY not in blob
-    assert "nvapi-secondkey12345678" not in blob
+    assert FAKE_NVIDIA_KEY_2 not in blob
     assert "sk-or-fakeopenrouterkey1234" not in blob
     refs = [d["litellm_params"]["api_key"] for d in cfg["model_list"]]
     assert refs == ["os.environ/NVIDIA_API_KEY",
@@ -212,7 +213,7 @@ async def test_complete_without_keys_raises():
 NVIDIA_URL = "https://integrate.api.nvidia.com/v1"
 OR_URL = "https://openrouter.ai/api/v1"
 K1 = FAKE_NVIDIA_KEY
-K2 = "nvapi-secondkey12345678"
+K2 = FAKE_NVIDIA_KEY_2
 OR_KEY = "sk-or-fakeopenrouterkey1234"
 
 
