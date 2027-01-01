@@ -68,6 +68,26 @@ only when you intentionally want LAN/reverse-proxy access.
 > run natively instead — see [Apple Silicon](#apple-silicon) below.
 
 ### Native Linux / macOS
+One command does the whole thing — find a new-enough Python, create the
+virtualenv, install dependencies, copy `.env`, initialize the database, and
+create your admin account:
+
+```bash
+git clone -b main https://github.com/odysseus-dev/odysseus.git
+cd odysseus
+./install.sh
+source venv/bin/activate
+python app.py
+```
+
+Then open http://127.0.0.1:7011 and sign in (the port comes from `APP_PORT`,
+default `7011`). `./install.sh` is safe to re-run, warns about the
+[October 2026 eMudhra CA incident](docs/tls-trust.md) instead of aborting on it,
+and `--dev` / `--optional` install the test and OCR/PDF extras.
+
+<details>
+<summary>Prefer to run the steps by hand?</summary>
+
 ```bash
 git clone -b main https://github.com/odysseus-dev/odysseus.git
 cd odysseus
@@ -75,12 +95,14 @@ python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 python setup.py
-python -m uvicorn app:app --host 127.0.0.1 --port 7000
+python app.py
 ```
+</details>
+
 Requirements: Python 3.11.5+. Cookbook also needs `tmux` for background model
 downloads and serves. The app itself is lightweight; local model serving is the
 heavy part and depends on the model, runtime, GPU, and VRAM, so small hosts can
-connect to API or remote model servers instead. Use `--host 0.0.0.0` only when you intentionally want LAN/reverse-proxy access.
+connect to API or remote model servers instead. Use `APP_BIND=0.0.0.0` only when you intentionally want LAN/reverse-proxy access.
 
 **Ubuntu 22.04 and Debian 12:** the system Python is too old (3.10 and 3.11.2;
 check yours with `python3 --version`), so `pip install -r requirements.txt`
@@ -441,7 +463,7 @@ py -3.11 -m venv venv
 venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 python setup.py
-python -m uvicorn app:app --host 127.0.0.1 --port 7000
+python app.py
 ```
 
 If `python` points at an older interpreter, use `py -3.12` (or another installed
@@ -480,7 +502,7 @@ needs Git for Windows both to download and to launch models. You can also use
 [Ollama](https://ollama.com/download) and point Odysseus at
 `http://localhost:11434/v1` in Settings.
 
-Open `http://localhost:7000`, create your account, and configure everything else inside **Settings**.
+Open `http://127.0.0.1:7011`, create your account, and configure everything else inside **Settings**.
 
 #### Windows desktop app installer
 
@@ -530,7 +552,7 @@ the serving engine, and starting the tool router for you.
   (`./start-macos.sh`, at `http://localhost:7860`). Docker on macOS cannot use
   the Metal GPU.
 - **Windows:** Use [Native Windows](#native-windows) (`launch-windows.ps1`, at
-  `http://localhost:7000`, with [Git for Windows](https://git-scm.com/download/win)
+  `http://localhost:7011`, with [Git for Windows](https://git-scm.com/download/win)
   installed, which Cookbook needs to download and launch models) to run GGUF
   versions of Ajax with llama.cpp. If you have a 24 GB+ NVIDIA GPU and want vLLM (`GPTQ 4-bit` or
   `Full size`), use Docker inside WSL2 with the NVIDIA step above instead.
@@ -599,7 +621,7 @@ To expose Odysseus on a local network or Tailscale with HTTPS:
    ```
 3. Run `uvicorn` with the generated certs:
    ```bash
-   python -m uvicorn app:app --host 0.0.0.0 --port 7000 --ssl-certfile=cert.pem --ssl-keyfile=key.pem
+   python -m uvicorn app:app --host 0.0.0.0 --port 7011 --ssl-certfile=cert.pem --ssl-keyfile=key.pem
    ```
 4. Install the `mkcert` CA on any other device you want to access Odysseus from (e.g., for iOS, email the `rootCA.pem` to yourself, install the profile, and trust it in Certificate Trust Settings).
 
@@ -682,12 +704,12 @@ Odysseus is a self-hosted workspace with powerful local tools: shell access, fil
 ### Private or proxied deployments
 Odysseus serves plain HTTP on its app port. Docker Compose binds Odysseus and the bundled services to `127.0.0.1` by default, so a typical production/private setup is:
 
-1. Keep Odysseus on localhost, for example `127.0.0.1:7011` (Docker Compose default) or `127.0.0.1:7000` (native Linux and Windows).
+1. Keep Odysseus on localhost, for example `127.0.0.1:7011` (Docker Compose default and native `app.py` default).
 2. Terminate HTTPS at a trusted reverse proxy or private access gateway.
 3. Put the authenticated Odysseus web/API entrypoint behind that layer.
 4. Keep raw service and model ports internal-only.
 
-Cloudflare Access, Tailscale, Caddy, nginx, and Traefik can all fit this pattern; none are required by Odysseus. If your access layer reaches Odysseus on the same host, proxy to `http://127.0.0.1:7011` for Docker Compose, or `http://127.0.0.1:7000` for a native Linux or Windows install, and keep `AUTH_ENABLED=true` and `LOCALHOST_BYPASS=false`. Any proxy that forwards `X-Forwarded-Proto: https` gets `Secure` session cookies without configuration, so `SECURE_COOKIES` only needs setting when you want to override that — force it on for a proxy that forwards no scheme at all, or off while you still serve plain HTTP.
+Cloudflare Access, Tailscale, Caddy, nginx, and Traefik can all fit this pattern; none are required by Odysseus. If your access layer reaches Odysseus on the same host, proxy to `http://127.0.0.1:7011` (adjust if you changed `APP_PORT`), and keep `AUTH_ENABLED=true` and `LOCALHOST_BYPASS=false`. Any proxy that forwards `X-Forwarded-Proto: https` gets `Secure` session cookies without configuration, so `SECURE_COOKIES` only needs setting when you want to override that — force it on for a proxy that forwards no scheme at all, or off while you still serve plain HTTP.
 `ALLOWED_ORIGINS` lists exact permitted origins for cross-origin browser/API clients; ordinary same-origin reverse-proxy access usually does not need a special CORS entry.
 
 #### Faster over the network: HTTP/2
@@ -712,7 +734,7 @@ for your platform; on macOS, `brew install caddy`.
 
 **2. Write a `Caddyfile`.** Pick the block that matches how you reach the
 machine. The examples use `7011`, the Docker Compose default. Replace it if
-Odysseus listens elsewhere: native Linux and Windows installs use `7000`, and the
+Odysseus listens elsewhere: native `app.py` listens on `APP_PORT` (default `7011`), and the
 macOS start script uses `7860`.
 
 Public domain, Caddy obtains and renews the certificate itself:
@@ -833,7 +855,7 @@ Three things bite when moving an existing install behind TLS:
   plain HTTP, not before. An explicit `true` applies to every login, so while an
   HTTP entrypoint is still reachable the browser will reject the `Secure` cookie
   there and login will appear to loop.
-- `OAUTH_REDIRECT_BASE_URL` defaults to `http://localhost:7000`. Unlike the
+- `OAUTH_REDIRECT_BASE_URL` defaults to `http://localhost:7011`. Unlike the
   Gmail redirect URI it cannot be derived from a request — it is registered
   with each MCP authorization server up front — so set it to the external
   origin if you use remote MCP servers over OAuth.
@@ -859,7 +881,7 @@ Common internal-only ports from the default docs/compose setup:
 
 | Port | Service |
 |---|---|
-| `7000` | Odysseus raw app port |
+| `7000` | Odysseus raw app port inside the Docker container (host publishes `APP_PORT`) |
 | `8080` | SearXNG |
 | `8091` | ntfy |
 | `8100` | ChromaDB host port for manual/compose access |
@@ -879,7 +901,7 @@ Key settings:
 | `SEARXNG_INSTANCE` | `http://localhost:8080` | SearXNG URL. Docker overrides this to `http://searxng:8080`. |
 | `SEARXNG_SECRET` | generated on first Docker boot | Optional SearXNG cookie/CSRF secret. Leave blank unless you need to pin it. |
 | `APP_BIND` | `127.0.0.1` | Docker Compose host bind address for the web UI. Use `0.0.0.0` only for intentional LAN/reverse-proxy access. |
-| `APP_PORT` | `7011` | Docker Compose host port for the web UI (native uvicorn defaults to `7000`). |
+| `APP_PORT` | `7011` | Published host port in Docker; bind port for native `app.py` / uvicorn launches. |
 | `APP_DATA_DIR` | `./data` | Docker Compose host directory for application data volumes. |
 | `APP_COOKBOOK_DIR` | `./cookbook-data` | Host parent for the SSH, model cache and tool directories. Keep outside all writable mounts. |
 | `APP_LOGS_DIR` | `./logs` | Docker Compose host directory for application logs. |

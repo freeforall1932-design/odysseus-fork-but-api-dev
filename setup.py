@@ -509,9 +509,11 @@ def main():
     # start-macos.sh launches the server itself (on its own port) right after
     # this, so suppress the manual hint there to avoid a contradictory URL.
     if not os.getenv("ODYSSEUS_SKIP_RUN_HINT"):
+        app_port = os.getenv("APP_PORT", "7011")
+        app_bind = os.getenv("APP_BIND", "127.0.0.1")
         print(f"\nStart the server with:")
-        print(f"  python -m uvicorn app:app --host 127.0.0.1 --port 7000")
-        print(f"\nThen open http://localhost:7000")
+        print(f"  python app.py")
+        print(f"\nThen open http://{app_bind}:{app_port}")
 
     # Cleaned, action-focused final instruction strings
     if admin_status == "created":

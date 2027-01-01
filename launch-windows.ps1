@@ -8,13 +8,13 @@
 
   Usage:
     powershell -ExecutionPolicy Bypass -File .\launch-windows.ps1
-    powershell -ExecutionPolicy Bypass -File .\launch-windows.ps1 -Port 7000 -BindHost 127.0.0.1
+    powershell -ExecutionPolicy Bypass -File .\launch-windows.ps1 -Port 7011 -BindHost 127.0.0.1
 
   Tip: bind 127.0.0.1 (default) for local-only use. Use 0.0.0.0 only when you
   intentionally want other devices on your LAN to reach it.
 #>
 param(
-    [int]$Port = 7000,
+    [int]$Port = 7011,
     [string]$BindHost = "127.0.0.1"
 )
 
@@ -396,7 +396,7 @@ $searxng = Start-Process -FilePath $venvPy -WindowStyle Hidden -PassThru -Argume
 # 8. Start the server (use `python -m uvicorn` - bare `uvicorn` may not be on PATH)
 # -Port only reaches uvicorn as a flag. Everything that builds a URL for this
 # instance - internal_api_base(), companion pairing, the MCP OAuth callback -
-# reads APP_PORT, so set it too or they all assume 7000.
+# reads APP_PORT, so set it too or they all assume 7011.
 $env:APP_PORT = $Port
 Write-Step ("Starting Odysseus at http://{0}:{1}" -f $BindHost, $Port)
 Write-Host "Press Ctrl+C to stop."

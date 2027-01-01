@@ -18,7 +18,7 @@ export async function showMcpForm({ formEl, renderList, closeForm }, editId) {
     if (el('uf-mcp-pasteback')) return;  // already shown
     msg.innerHTML =
       'Authorize in the opened tab. If the redirect fails (remote access), paste the resulting URL here: ' +
-      '<input id="uf-mcp-pasteback" class="settings-input" placeholder="http://localhost:7000/api/mcp/oauth/callback?code=..." style="margin-top:4px">' +
+      '<input id="uf-mcp-pasteback" class="settings-input" placeholder="http://localhost:7011/api/mcp/oauth/callback?code=..." style="margin-top:4px">' +
       '<button class="admin-btn-sm" id="uf-mcp-paste-go" style="margin-top:4px">Submit</button>';
     const pasteGo = el('uf-mcp-paste-go');
     if (pasteGo) pasteGo.addEventListener('click', async () => {

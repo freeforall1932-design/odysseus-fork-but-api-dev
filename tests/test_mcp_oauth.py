@@ -158,8 +158,11 @@ def test_redirect_base_defaults_to_the_bound_port(monkeypatch):
     assert _resolve_base(monkeypatch, APP_PORT="7860") == "http://localhost:7860"
 
 
-def test_redirect_base_keeps_7000_when_app_port_is_unset(monkeypatch):
-    assert _resolve_base(monkeypatch) == "http://localhost:7000"
+def test_redirect_base_falls_back_to_the_app_py_default_port(monkeypatch):
+    # The fallback PORT must match app.py's APP_PORT default (7011) and
+    # internal_api_base()'s fallback — otherwise a native install that never
+    # sets APP_PORT binds 7011 while OAuth callbacks point at a dead port.
+    assert _resolve_base(monkeypatch) == "http://localhost:7011"
 
 
 def test_redirect_base_prefers_the_explicit_origin(monkeypatch):
