@@ -62,7 +62,13 @@ since `69f79a0c`), merged at `73689073`; ~1,576 files changed vs `main` overall.
   CI-equivalent machine, then confirm green on `main`. See `CSS_SNAPSHOT_BASELINE_FINDINGS.md`.
 - `pip-audit (advisory)` red on a `continue-on-error` job (upstream `soupsieve` pin vs
   pip-audit's faked env; not this tree's dependency graph).
-- Run `53218987449` ended `startup_failure` on the PR push — undiagnosed.
+- `ci / PR checks` (`pull_request_target`) ends `startup_failure` in ~0 s on every push
+  (seen `53218987449`, `53268669044`); suspected repo Actions-settings restriction — owner-only fix.
+- Sixth upstream sync blocked on conflict in 5 files (`routes/cookbook_routes.py`,
+  `src/llm_core.py`, `static/index.html`, `static/sw.js`, `tests/test_chat_skeleton_ascii.py`);
+  automation opened issue **#44** and pushed nothing. Needs a dedicated session/branch.
+- `Deploy GitHub Pages` red on the `main` push (`53270406113`, `actions/configure-pages`
+  "Not Found") — Pages likely not enabled for the repo; owner-only fix.
 
 ### Verification
 
