@@ -350,10 +350,13 @@ class HermesRouter:
             pacer = self._pacer_for_key(api_key)
             try:
                 _allowed, _wait = pacer.try_acquire()
+                # Reserve only after the probe. A concurrent worker can spend
+                # the last daily slot between the probe and the reserve; that
+                # must fail over to the next key, not abort the whole call.
+                await pacer.acquire_async()
             except DailyCapExceeded as exc:
                 cap_exc = exc
                 continue
-            await pacer.acquire_async()
             self._mark_picked(api_key)
             try:
                 return await self._dispatch_litellm(

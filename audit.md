@@ -14,6 +14,10 @@ status update immediately following this header; live tracking is in `WORKLIST.m
   existing files are re-locked at startup, and `setup.py` creates `.env` owner-only.
   Still open: hashing persisted session tokens (they remain cleartext keys in
   `sessions.json`, now behind `0o600`).
+- **A-1 follow-up (2026-12-28):** Session tokens are now hashed at rest. The
+  "still open" note above is superseded: `core/auth.py` `_session_storage_key()`
+  stores `sha256:<digest>` keys in `sessions.json` and migrates legacy cleartext
+  keys on load (`tests/test_auth_session_token_hashing.py`).
 - **A-2 (DNS rebinding):** Mitigated, connect-time pinning landed for the async
   path. Direct token sessions revalidate on resume, and dispatch via
   `llm_call_async(block_private=True)` (`routes/webhook/webhook_routes.py`), whose
