@@ -52,13 +52,14 @@ since `69f79a0c`), merged at `73689073`; ~1,576 files changed vs `main` overall.
 
 ### Known issues
 
-- **CI shard 3/6 red** (PR #43): `test_computed_styles_match_the_committed_baseline` fails
-  deterministically — the merged tree carries upstream's `9445247d…` baseline recorded with
-  Playwright 1.63-era Chromium, which does not reproduce under the fork CI's Playwright
-  1.66.1 / Chrome 161. Determinism verified across both attempts of run `53218990064`;
-  cause is baseline staleness, not a cascade regression (`login/body` cannot be affected
-  by this branch's CSS). **Not re-recorded yet** — needs a CI-equivalent machine:
-  `python scripts/css_snapshot.py --write-baseline`. See `CSS_SNAPSHOT_BASELINE_FINDINGS.md`.
+- **CI shard 3/6 red at merge (accepted by owner decision, 2027-01-02)**:
+  `test_computed_styles_match_the_committed_baseline` fails deterministically (runs
+  `53218990064` ×2, `53268850856`) — the merged tree carries upstream's `9445247d…`
+  baseline recorded with Playwright 1.63-era Chromium, which does not reproduce under the
+  fork CI's Playwright 1.66.1 / Chrome 161. Cause is baseline staleness, not a cascade
+  regression (`login/body` cannot be affected by this branch's CSS). **Fix deferred to a
+  later session**: re-record with `python scripts/css_snapshot.py --write-baseline` on a
+  CI-equivalent machine, then confirm green on `main`. See `CSS_SNAPSHOT_BASELINE_FINDINGS.md`.
 - `pip-audit (advisory)` red on a `continue-on-error` job (upstream `soupsieve` pin vs
   pip-audit's faked env; not this tree's dependency graph).
 - Run `53218987449` ended `startup_failure` on the PR push — undiagnosed.

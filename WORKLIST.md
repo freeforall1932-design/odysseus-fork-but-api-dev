@@ -12,20 +12,39 @@ merge commits that link the fork's history. Track A (A1–A6) + Hermes harness s
 The litellm pin question is resolved in `docs/LITELLM_PIN_RESEARCH.md` (shipped floor
 `>=1.100.4`; `1.82.9` is not installable and admits 20 advisories).
 
-## Fifth sync — leftover, unfinished, unrun (2027-01-02, PR #43)
+## Fifth sync — leftover, unfinished, unrun (2027-01-02, PR #43) — MERGED RED, fix deferred to later session
 
-Tracks what is explicitly **not** done on `arena/ad007235-odysseus-fork-but-api-dev`
-(branched from `main` @ `58b8d7d`, upstream `dev` @ `63875932c6` merged at `73689073`).
-Check these before merging PR #43.
+`arena/ad007235-odysseus-fork-but-api-dev` (branched from `main` @ `58b8d7d`,
+upstream `dev` @ `63875932c6` merged at `73689073`) was **merged with the
+shard-3/6 CSS snapshot check red by explicit owner decision on 2027-01-02**, with
+everything below recorded for the later session. Do the "Later session" items
+**first** in the next work session — until §1 lands, `main` is red on shard 3/6
+and that gate carries no signal.
 
-**Merge blockers**
-- [ ] Re-record the CSS computed-style snapshot baseline on a CI-equivalent machine
-  (`python scripts/css_snapshot.py --write-baseline`, Chromium 161 / Playwright 1.66.1) and
-  push; then `gh pr checks 43` must show shard 3/6 green. Do **not** hand-edit
-  `tests/css_snapshot/baseline.json`; do **not** skip/weaken the test. See
-  `CSS_SNAPSHOT_BASELINE_FINDINGS.md` for the full forensics (all 72 variants drift;
-  `login/body` proves no cascade cause; HEAD carries upstream's stale `9445247d…`
-  baseline instead of the fork's `d66bed59…`).
+**Later session — do these in order**
+1. [ ] **Re-record the CSS computed-style snapshot baseline** on a CI-equivalent
+   machine (Chromium 161 / Playwright 1.66.1): `python scripts/css_snapshot.py --write-baseline`,
+   sanity-check with `--check`, commit `tests/css_snapshot/baseline.json`. Do **not**
+   hand-edit it; do **not** skip/weaken the test. Then confirm shard 3/6 green on
+   `main`. All forensics: `CSS_SNAPSHOT_BASELINE_FINDINGS.md` (all 72 variants drift;
+   `login/body` proves no cascade cause; HEAD carries upstream's stale `9445247d…`
+   baseline instead of the fork's `d66bed59…`).
+2. [ ] **Sixth upstream sync** — upstream `dev` moved 52 commits past `63875932c6` to
+   tip `1f033110` (releases 1.0.8 `134d35a7` / 1.0.9 `b6b6d326` + ~50 agent/Ajax/task fixes;
+   129 files, +6,025/−385). Fork mirror `freeforall1932-design/odysseus-fork-but-api@dev`
+   is identical (verified), so the sync automation (`upstream-sync.yml`, runs on pushes
+   to `main`) can open the PR by itself, or use the fast path in `UPSTREAM_SYNC.md`.
+   Zero changes in that range touch `static/css/`, `tests/css_snapshot/`,
+   `scripts/css_snapshot.py`, `.github/workflows`, or the Playwright pin — the baseline
+   re-recorded in step 1 stays valid across this sync.
+3. [ ] **Root-cause `ci / PR checks`** (`pr-description-check.yml`, `pull_request_target`)
+   `startup_failure` in ~0 s — seen twice (`53218987449`, `53268669044`). Not in
+   `statusCheckRollup`; `gh run view` blames "a workflow file issue"; no logs. Ask the
+   owner to check repo Actions settings for `pull_request_target` restrictions (token
+   gets 403 on `actions/permissions`). Red on every push until root-caused.
+4. [ ] Re-check `gh pr checks 43` / post-merge `main` run — confirm
+   `Chromium application regressions (1/4)-(3/4)` finished green (they were pending when
+   PR #43 was merged).
 
 **Unrun / unverified (owner or CI must do)**
 - [ ] Diagnose `ci / PR checks` (`pr-description-check.yml`, `pull_request_target`) `startup_failure` in ~0 s — now seen twice (`53218987449`, `53268669044`). Not in `statusCheckRollup`; `gh run view` blames "a workflow file issue"; no logs. Ask the owner to check repo Actions settings for `pull_request_target` restrictions (token gets 403 on `actions/permissions`). Not merge-blocking, but red on every push until root-caused.
@@ -44,7 +63,7 @@ Check these before merging PR #43.
 - `pip-audit (advisory)` red — `continue-on-error: true`; the failure is pip-audit's faked env vs `soupsieve>=4.0.0` (CPython ≥3.11.5), not our dependency tree.
 - Sandbox Python 3.11.2 vs repo floor 3.11.5 — local-only `app.py` shim (`ODYSSEUS_UNTESTED_INTERPRETER_DIAGNOSTIC=1`); keep it out of commits.
 - Missing `bubblewrap`/`tmux`, ext4 inode artifacts, soupsieve artifacts — environmental.
-- PR #43: do not merge yet; do not retarget base; merge commit only; PR body and gates unchanged.
+- PR #43: **merged 2027-01-02 with shard 3/6 red (owner decision)** — see Later session §1. Base `main`; merge commit; PR body and gates unchanged — keep them.
 
 ## Decisions this worklist implements (from the Q&A)
 

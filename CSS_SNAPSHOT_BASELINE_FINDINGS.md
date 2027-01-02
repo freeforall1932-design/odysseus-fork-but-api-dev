@@ -106,8 +106,15 @@ Alternative evidence to gather first if you want certainty about *which property
 - CI-fix commits are in scope; unrelated refactors are not.
 - `baseline.json` must not be hand-edited (only via `--write-baseline`).
 
-## Status / next step
+## Status / next step — 2027-01-02
 
-Waiting on you: run the re-record command above (or explicitly tell me to try a
-sanctioned CI path), or keep the PR red on this one test. Everything else on PR #43
-is green; this failing test is the only known blocker.
+CI re-ran on the docs push (run `53268850856`): shard 3/6 red a third time at step
+"pytest (shard 3/6)" (job `164964605768`, 07:54:54Z→08:04:03Z), `login/body` drift
+unchanged; everything else green/pending. Determinism confirmed across three
+independent runs.
+
+**Owner decided to merge PR #43 with this check red (2027-01-02); the fix is deferred
+to a later session.** First task next session: re-record on a CI-equivalent machine
+(`npm ci && npx playwright install chromium && python scripts/css_snapshot.py --write-baseline`),
+then confirm shard 3/6 green on `main`. Sixth sync (52 upstream commits, `63875932c6..1f033110`)
+to follow; it touches no CSS/snapshot/harness files, so the re-recorded baseline stays valid.

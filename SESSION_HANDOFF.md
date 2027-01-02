@@ -1,127 +1,114 @@
 # Session Handoff
 
-## Current state — 2027-01-02, fifth upstream sync on PR #43 (not merged)
+## Current state — 2027-01-02 (UTC), PR #43 merged with one red gate (owner decision)
 
 | | |
 |---|---|
-| Branch | `arena/ad007235-odysseus-fork-but-api-dev` |
+| Branch | `arena/ad007235-odysseus-fork-but-api-dev` → **merged into `main`** (merge commit; PR #43) |
 | Base | `main` @ `58b8d7d`; upstream sync merge `73689073` (dev @ `63875932c6`) on top |
-| Upstream baseline | upstream `odysseus-dev/odysseus` `dev` @ `63875932c6` (895 commits since `69f79a0c`) |
-| PR | **#43** — open, base `main`, merge with a **merge commit**; never squash/rebase |
-| CI | 1 red (`pytest (shard 3/6)`), everything else green on the 2027-01-01 push |
+| Upstream baseline | upstream `odysseus-dev/odysseus` `dev` @ `63875932c6`; **52 commits behind since** (tip `1f033110`, releases 1.0.8/1.0.9) |
+| Merge method | merge commit, base `main` (per fork rule; never squash/rebase sync PRs) |
+| CI at merge | 29 pass · 1 skipping · **1 fail (`Python tests (pytest 3/6)`, deterministic)** |
+| Tracked as | **Later-session fix** — see §3 and WORKLIST.md "Later session" |
 
-Everything below is on this branch. Do not merge until the one red check is green
-(see §3). PR base stays `main` — do not retarget to `dev`.
+The owner explicitly approved merging with the shard-3/6 CSS snapshot check red,
+with the fix deferred to a later session and everything broken recorded here and
+in `WORKLIST.md` / `CHANGELOG.md` / `CSS_SNAPSHOT_BASELINE_FINDINGS.md` / `UPSTREAM_SYNC.md`.
 
-## 1. What this branch is
+## 1. What this branch was
 
-Fifth upstream sync (see `UPSTREAM_SYNC.md` sync log, 2027-01-01 row) plus the
-fork's own work since PR #42:
+Fifth upstream sync (see `UPSTREAM_SYNC.md` sync log, 2026-01-01 row, annotated
+2027-01-02) plus the fork's own work since PR #42:
 
 - `7c76af35` feat(setup): one-command native install, port default 7011 everywhere
-- `e7d9f7de` fix(lint): restore ruff F821/F811 gate (`import re` + `# noqa: F811` convention)
-- `86a950fa` fix(ci): close the two pre-existing gates red on `main` — gitleaks fixture + env reference
+- `e7d9f7de` fix(lint): restore ruff F821/F811 gate
+- `86a950fa` fix(ci): close two pre-existing gates red on `main` (gitleaks fixture + env reference)
 - `f6e279e9` docs: improvement review, opencode architecture study, native port guard
-- `3433fe88` / `89e46803` fix(tests) + test: converge the pytest gates onto the downstream tree
+- `3433fe88` / `89e46803` fix(tests) + converge pytest gates onto the downstream tree
 - `741ef5b3` docs(sync): record the fifth-sync pytest-gate deterministic fixes
-- Merge `73689073`: upstream `dev` @ `63875932c6` (release-1.0.4 line, #7663 → #7803),
-  ~1,576 files, +134,896/−43,413 including the merge. 35 conflicts resolved by hand
-  (see `UPSTREAM_SYNC.md` for the file-by-file table; `tests/css_snapshot/baseline.json`
-  took **upstream's** baseline).
+- `1cef8a1a` / `989bcc03` docs(sync): handoff/worklist/changelog/findings (incl. the
+  recurring `pull_request_target` startup_failure note)
 
-## 2. Verification status
+## 2. What is red / broken right now (all known, none fixed at merge)
 
-- `upstream_sync.py --check-only`: 29/29 PASS (recorded at merge time).
-- Targeted suites green in-sandbox at merge time: 609 llm_core-family, 147 browser/tool-policy,
-  327 authority, 81 hermes/key-pool, provider/auto/council/route batches.
-- `npm ci` OK with downstream pins (Playwright 1.66.1, dompurify 3.5.2, bombadil ^0.9.0, acorn 8.19.2).
-- App boot diagnostic OK (sandbox Python 3.11.2 vs the 3.11.5 floor — diagnostic only, see §5).
-- CI (`gh pr checks 43`): all shards green except **pytest shard 3/6**
-  (run `53218990064`, step 20 `pytest -q -rs --shard 3/6`, failed twice — attempt 1
-  2027-01-02T06:59Z±, attempt 2 07:13:36Z → 07:23:09Z; job `164951628551`).
-  Deterministic, single test, see §3.
-- Chromium regression shards (4), native Node, portability, gitleaks, actionlint,
-  Trivy, pip-audit (advisory, `continue-on-error`): green or documented-red.
-- Uninvestigated, now **twice with identical signature**: `ci / PR checks`
-  (`.github/workflows/pr-description-check.yml`, `pull_request_target`) ends
-  `startup_failure` in ~0 s on every push — runs `53218987449` (2027-01-01 push)
-  and `53268669044` (docs push). `gh run view` reports "This run likely failed
-  because of a workflow file issue"; logs are absent; job-level API is empty.
-  The run never enters the PR's `statusCheckRollup`, so it does not block the
-  merge formally, but it is a real red run on every push. Suspected: repo-level
-  restriction on `pull_request_target` (the same repo returns 403 for
-  `actions/permissions` via this app token, so verify as owner) — needs owner
-  eyes in Settings → Actions, not a code change.
+1. **`Python tests (pytest 3/6)` — FAILURE, deterministic across 3 runs.**
+   Failing test: `tests/test_css_computed_style_snapshot.py::test_computed_styles_match_the_committed_baseline`
+   (`computed styles moved against tests/css_snapshot/baseline.json`, all 72
+   variants; `login/body` included). Root cause: HEAD carries upstream's
+   `18c35e51` baseline (`9445247d7eee4d64`, Playwright 1.63-era Chromium), which
+   cannot reproduce under today's fork CI (Playwright 1.66.1 / Chrome 161); the
+   fork's own CI-matched baseline from PR #42 (`d66bed59079bbf3f`) is equally
+   unusable here (~6,100 CSS lines and 9 inventory entries moved since).
+   Run occurrences: `53218990064` (attempts 1–2), `53268850856` (docs push; job
+   `164964605768`, step "pytest (shard 3/6)", 07:54:54Z→08:04:03Z).
+   **Fix:** re-record on a CI-equivalent machine — `python scripts/css_snapshot.py --write-baseline`
+   (see §3). Evidence: `CSS_SNAPSHOT_BASELINE_FINDINGS.md`.
+2. **`ci / PR checks` (`.github/workflows/pr-description-check.yml`, `pull_request_target`) —
+   `startup_failure` in ~0 s on every push.** Seen on `53218987449` and
+   `53268669044`. Not in `statusCheckRollup`, no logs, no merge-blocking effect,
+   but red on every push until root-caused. Suspected repo-level restriction on
+   `pull_request_target` (app token gets 403 on `actions/permissions`); needs
+   owner eyes in Settings → Actions. Not a code bug as far as anyone can tell.
+3. **Upstream moved on — this merge is 52 commits behind upstream.** `dev` tip is
+   `1f033110` (releases 1.0.8 `134d35a7` / 1.0.9 `b6b6d326` + ~50 Ajax/task/agent
+   fixes). The fork mirror `freeforall1932-design/odysseus-fork-but-api@dev` is
+   identical (verified 2027-01-02), so a clean sixth sync can run immediately via
+   the usual automation or the fast path in `UPSTREAM_SYNC.md`. **It was NOT folded
+   into PR #43** (scope). None of the 52 commits touches `static/css/`,
+   `tests/css_snapshot/`, `scripts/css_snapshot.py`, `.github/workflows`, or the
+   Playwright pin — so a baseline recorded against this tree stays valid across
+   the sixth sync.
+4. **Chromium application regressions (1/4) (2/4) (3/4)** pending on the last run at
+   the time of writing; (4/4) passed. Expected green; confirm via `gh pr checks 43`
+   or the post-merge `main` run.
+5. **`pip-audit (advisory)`** passes now; advisory job, `continue-on-error`, do not chase.
+6. Local-sandbox limitations unchanged (Python 3.11.2 vs floor 3.11.5; no Chromium;
+   `tmux` stub; undiagnosed local-only
+   `test_email_reader_text_edits.py::test_cut_and_joined_mail_stays_text` — does not
+   appear in CI failures; treat as sandbox-only).
 
-## 3. The one red gate — CSS computed-style snapshot
+## 3. Later-session order of operations (do these before relying on CI)
 
-**Failing test:** `tests/test_css_computed_style_snapshot.py::test_computed_styles_match_the_committed_baseline`
-— `AssertionError: computed styles moved against tests/css_snapshot/baseline.json`
-(all 72 variants; ~49 element keys incl. `login/body`; digest changed).
+1. **Re-record the CSS baseline** in a Chromium-161 environment (owner's machine):
 
-**Conclusion (high confidence):** the in-tree baseline is upstream's record from
-`18c35e51` (Playwright 1.63-era Chromium), which replaced/was preferred over the
-fork's PR #42 baseline (`d66bed59079bbf3f…`, recorded 2026-12-30 with Playwright
-1.66.1 = Chrome 161, matching today's CI) in merge `73689073`. The branch's CSS
-deltas vs the record touch no failing selector; `login.html` has no external
-stylesheets at all, so no cascade argument explains `login/body`. The drift is the
-stale/mismatched baseline, not a fork regression. Full evidence and the exact
-remedy commands are in `CSS_SNAPSHOT_BASELINE_FINDINGS.md` (untracked→committed
-with this file) and the junit/log copies the owner uploaded to Drive
-(folder `0AA6uBUWjc482Uk9PVA`, 2027-01-02T07:33Z).
+   ```bash
+   git checkout main && git pull
+   npm ci && npx playwright install chromium
+   python scripts/css_snapshot.py --write-baseline
+   python scripts/css_snapshot.py --check          # must print "computed styles match the baseline"
+   git add tests/css_snapshot/baseline.json
+   git commit -m "test(css): re-record baseline after the fifth sync (Chromium 161)"
+   git push origin main   # or PR, per repo convention
+   ```
 
-**Remedy (documented by the harness itself):** on a machine whose Chromium matches
-CI (1.66.1 / Chrome 161):
+   Then confirm shard 3/6 is green on `main`.
+2. **Sixth upstream sync** (52 commits, `63875932c6..1f033110`): let the
+   `upstream-sync.yml` automation open its PR (it runs on pushes to `main`) or run
+   the fast path in `UPSTREAM_SYNC.md`. Conflicts expected: none in the CSS/snapshot
+   area (untouched). After it merges, `gh pr checks` for its run is the oracle.
+3. **Root-cause `ci / PR checks` startup_failure** — owner checks repo Settings →
+   Actions for `pull_request_target` restrictions.
+4. **Unrun/unverified backlog** (full list in WORKLIST.md): full-boot smoke with real
+   keys; end-to-end agent-team boot; `test_email_reader_text_edits.py` local anomaly
+   (only if it reproduces on CI/main); upstream CI health remains unverifiable
+   (runs are `null`/`cancelled`).
 
-```bash
-npm ci && npx playwright install chromium
-python scripts/css_snapshot.py --write-baseline
-git add tests/css_snapshot/baseline.json && git commit
-```
+## 4. Do / don't
 
-then re-check `gh pr checks 43`. This was **not** run — no Chromium is reachable
-from the dev sandbox (browser download blocked) and the baseline must be recorded
-on a CI-equivalent environment. Owner elected to do it later; nothing else in this
-branch changes it.
+- `main` now contains PR #43 including this document set. The **first** task in the
+  next session must be §3.1 (baseline re-record). Until it lands, `main` is red on
+  shard 3/6 and that gate carries no signal.
+- Do not hand-edit `baseline.json`; do not skip/weaken the snapshot test; do not
+  edit workflows to pass gates; do not squash/rebase a sync PR.
+- The local-only `app.py` diagnostic shim (`ODYSSEUS_UNTESTED_INTERPRETER_DIAGNOSTIC=1`)
+  stays out of every commit — verify `git status` shows nothing but intended files.
+- Never cite upstream CI as evidence (nothing runs there).
+- Drive copies of the failing junit/logs live in folder `0AA6uBUWjc482Uk9PVA` (owner's Drive).
 
-## 4. Known limitations & environmental artifacts (not code defects)
+## 5. Files in this handoff set
 
-- Sandbox Python is 3.11.2 < the repo's 3.11.5 floor → `app.py` carries an
-  **uncommitted, local-only** diagnostic shim (`ODYSSEUS_UNTESTED_INTERPRETER_DIAGNOSTIC=1`
-  warns instead of aborting) so import-time diagnostics can run. **Never commit it.**
-- Playwright Chromium is not installable in this sandbox → all browser/snapshot
-  tests are unverifiable locally; CI is the oracle.
-- Local reproduction of shard 3/6 surfaced only one unexplained failure:
-  `tests/test_email_reader_text_edits.py::test_cut_and_joined_mail_stays_text`
-  (branch-added via the sync, `node --input-type=module` exits 1 at `[eval1]:5:32`).
-  It does **not** appear in CI (attempt-2 junit lists only the snapshot test), so
-  treat as a local-environment artifact; do not "fix" without a CI repro.
-- soupsieve 4.1.6 + Python 3.11.2 artifacts, ext4 stale-inode oddities, missing
-  `bubblewrap`/tmux — all sandbox-local, all confirmed environmental.
-- 44 of 371 shard-3 files don't exist on `main`; ~126 intersect this branch's changes;
-  43 require Chromium/playwright/node/tmux and were not locally runnable.
-
-## 5. Unrun / unfinished work (see WORKLIST.md §"Fifth sync…" for the checklist)
-
-- **CSS baseline re-record + CI re-check** — the merge blocker.
-- Startup-failure run `53218987449` — undiagnosed.
-- Upstream `dev` CI health — unknown (upstream runs are `null`/`cancelled`; cannot be cited as evidence either way).
-- `pip-audit (advisory)` is red by design (`continue-on-error: true`), upstream pin `soupsieve>=4.0.0` pulls Python ≥3.11.5 inside pip-audit's faked env — do not chase.
-- End-to-end boot with real keys (`uvicorn app:app` + `POST /api/hermes/run`) — tracked since the previous handoff, still open.
-- Track B follow-ups (B3/B4/B7/B8/B9/B10/B11/B13) — unchanged from WORKLIST.md.
-
-## 6. Do / don't
-
-- Push only to `arena/ad007235-odysseus-fork-but-api-dev`; open/merge PRs only from here.
-- Merge PR #43 with a **merge commit**; never squash/rebase; do not retarget base; do not merge until §3 is green.
-- Do not weaken PR body, gates, or the snapshot test; do not edit workflows to pass; fix the code or re-record per §3 with the owner's go-ahead.
-- Do not commit: `app.py` shim, `CSS_SNAPSHOT_BASELINE_FINDINGS.md` decisions, `/tmp` artifacts, Drive-downloaded CI zips (moved to `/tmp/shard3-ci/`).
-- `gh pr checks 43` is the CI oracle; artifact/job-log downloads are blocked from the sandbox — ask the owner for files instead of retrying `gh api` downloads.
-
-## 7. Files in this handoff set
-
-- `SESSION_HANDOFF.md` — this file (rewritten for the fifth sync / PR #43)
-- `WORKLIST.md` — checklist appended ("Fifth sync — leftover, unfinished, unrun")
-- `UPSTREAM_SYNC.md` — fifth-sync row annotated with the CI red + remedy pointer
-- `CHANGELOG.md` — created; seeded with this sync
-- `CSS_SNAPSHOT_BASELINE_FINDINGS.md` — full failure forensics for §3
+- `SESSION_HANDOFF.md` — this file
+- `WORKLIST.md` — "Fifth sync" section updated; see "Later session" checklist
+- `CHANGELOG.md` — "Known issues" records the accepted red-at-merge decision
+- `UPSTREAM_SYNC.md` — sync log annotated with the red + deferral
+- `CSS_SNAPSHOT_BASELINE_FINDINGS.md` — full failure forensics and remedy
