@@ -29,14 +29,18 @@ and that gate carries no signal.
    `main`. All forensics: `CSS_SNAPSHOT_BASELINE_FINDINGS.md` (all 72 variants drift;
    `login/body` proves no cascade cause; HEAD carries upstream's stale `9445247d…`
    baseline instead of the fork's `d66bed59…`).
-2. [ ] **Sixth upstream sync** — upstream `dev` moved 52 commits past `63875932c6` to
-   tip `1f033110` (releases 1.0.8 `134d35a7` / 1.0.9 `b6b6d326` + ~50 agent/Ajax/task fixes;
-   129 files, +6,025/−385). Fork mirror `freeforall1932-design/odysseus-fork-but-api@dev`
-   is identical (verified), so the sync automation (`upstream-sync.yml`, runs on pushes
-   to `main`) can open the PR by itself, or use the fast path in `UPSTREAM_SYNC.md`.
-   Zero changes in that range touch `static/css/`, `tests/css_snapshot/`,
-   `scripts/css_snapshot.py`, `.github/workflows`, or the Playwright pin — the baseline
-   re-recorded in step 1 stays valid across this sync.
+2. [ ] **Sixth upstream sync — BLOCKED ON CONFLICT, needs its own session/branch.**
+   The post-merge `main` push (`53270406067`) could not merge `source/dev @ 1f033110`
+   into `main` and opened conflict issue **#44** (52 commits since `63875932c6`;
+   releases 1.0.8 `134d35a7` / 1.0.9 `b6b6d326`; 129 files, +6,025/−385).
+   Conflicted files: `routes/cookbook_routes.py`, `src/llm_core.py`,
+   `static/index.html` (take upstream tags + re-insert line),
+   `static/sw.js` (take upstream PRECACHE + re-add entry; bump `CACHE_NAME` version,
+   keep shape `odysseus-v<N>-pr40-editor-precache`), `tests/test_chat_skeleton_ascii.py`.
+   Resolve on a fresh `sync/manual-1f033110` branch (NOT on this handoff branch);
+   `.github/scripts/upstream_sync.py --check-only`; merge PR with a merge commit.
+   Zero changes in the range touch `static/css/`, `tests/css_snapshot/`, the harness,
+   workflows, or the Playwright pin — the baseline re-recorded in step 1 stays valid.
 3. [ ] **Root-cause `ci / PR checks`** (`pr-description-check.yml`, `pull_request_target`)
    `startup_failure` in ~0 s — seen twice (`53218987449`, `53268669044`). Not in
    `statusCheckRollup`; `gh run view` blames "a workflow file issue"; no logs. Ask the
@@ -45,6 +49,23 @@ and that gate carries no signal.
 4. [ ] Re-check `gh pr checks 43` / post-merge `main` run — confirm
    `Chromium application regressions (1/4)-(3/4)` finished green (they were pending when
    PR #43 was merged).
+
+**USER-ONLY (owner) tasks — cannot be done from the agent sandbox**
+- [ ] Re-record the CSS baseline on your machine (Chromium CDN unreachable here):
+  `npm ci && npx playwright install chromium && python scripts/css_snapshot.py --write-baseline`;
+  commit `tests/css_snapshot/baseline.json`; confirm shard 3/6 green on `main`. **This is the
+  single failing gate on `main`.**
+- [ ] GitHub Pages deploy is red on `main` (`Deploy GitHub Pages` run `53270406113`,
+  `actions/configure-pages` → "Not Found"): enable/configure Pages in Settings → Pages,
+  or retire the workflow via a reviewed PR if unused.
+- [ ] `ci / PR checks` (`pr-description-check.yml`, `pull_request_target`) starts up red
+  (`startup_failure` in ~0 s since at least `53218987449`/`53268669044`): check repo
+  Settings → Actions for `pull_request_target` restrictions; fix config or retire the
+  workflow via a reviewed PR. App token gets 403 on `actions/permissions`.
+- [ ] Sixth-sync conflict resolution (issue #44) — its own session/branch; merge with a
+  merge commit.
+- [ ] After fixes: `gh run list --branch main` must show `CI` / `Native test suites` /
+  `Deploy GitHub Pages` (once configured) green.
 
 **Unrun / unverified (owner or CI must do)**
 - [ ] Diagnose `ci / PR checks` (`pr-description-check.yml`, `pull_request_target`) `startup_failure` in ~0 s — now seen twice (`53218987449`, `53268669044`). Not in `statusCheckRollup`; `gh run view` blames "a workflow file issue"; no logs. Ask the owner to check repo Actions settings for `pull_request_target` restrictions (token gets 403 on `actions/permissions`). Not merge-blocking, but red on every push until root-caused.

@@ -8,8 +8,10 @@
 | Base | `main` @ `58b8d7d`; upstream sync merge `73689073` (dev @ `63875932c6`) on top |
 | Upstream baseline | upstream `odysseus-dev/odysseus` `dev` @ `63875932c6`; **52 commits behind since** (tip `1f033110`, releases 1.0.8/1.0.9) |
 | Merge method | merge commit, base `main` (per fork rule; never squash/rebase sync PRs) |
+| Merged as | `6f98c0c3` — **PR #43 MERGED 2027-01-02T08:09:21Z** |
 | CI at merge | 29 pass · 1 skipping · **1 fail (`Python tests (pytest 3/6)`, deterministic)** |
-| Tracked as | **Later-session fix** — see §3 and WORKLIST.md "Later session" |
+| Follow-ups | issue **#44** (sixth-sync conflict, 5 files) · `Deploy GitHub Pages` red on `main` · **USER-ONLY tasks — see §2a** |
+| Tracked as | **Later-session + user-only fixes** — see §3 and WORKLIST.md "Later session" |
 
 The owner explicitly approved merging with the shard-3/6 CSS snapshot check red,
 with the fix deferred to a later session and everything broken recorded here and
@@ -49,15 +51,50 @@ Fifth upstream sync (see `UPSTREAM_SYNC.md` sync log, 2026-01-01 row, annotated
    but red on every push until root-caused. Suspected repo-level restriction on
    `pull_request_target` (app token gets 403 on `actions/permissions`); needs
    owner eyes in Settings → Actions. Not a code bug as far as anyone can tell.
-3. **Upstream moved on — this merge is 52 commits behind upstream.** `dev` tip is
-   `1f033110` (releases 1.0.8 `134d35a7` / 1.0.9 `b6b6d326` + ~50 Ajax/task/agent
-   fixes). The fork mirror `freeforall1932-design/odysseus-fork-but-api@dev` is
-   identical (verified 2027-01-02), so a clean sixth sync can run immediately via
-   the usual automation or the fast path in `UPSTREAM_SYNC.md`. **It was NOT folded
-   into PR #43** (scope). None of the 52 commits touches `static/css/`,
-   `tests/css_snapshot/`, `scripts/css_snapshot.py`, `.github/workflows`, or the
-   Playwright pin — so a baseline recorded against this tree stays valid across
-   the sixth sync.
+3. **Sixth sync — upstream moved on, automation hit a conflict, nothing was pushed.**
+   The post-merge `main` push (`53270406067`, 2027-01-02T08:11) tried to sync
+   `source/dev @ 1f033110` into `main` and **conflicted in 5 files**:
+   `routes/cookbook_routes.py`, `src/llm_core.py`, `static/index.html`, `static/sw.js`,
+   `tests/test_chat_skeleton_ascii.py`. The automation opened conflict issue
+   **#44** (`Upstream sync conflict: freeforall1932-design/odysseus-fork-but-api dev @ 1f033110`)
+   with per-file playbook; resolution requires a **new branch**
+   (`sync/manual-1f033110` per the issue), so it cannot be done on this session's
+   branch — run it as its own session. Upstream tip `1f033110` carries releases
+   1.0.8 (`134d35a7`) and 1.0.9 (`b6b6d326`) + ~50 Ajax/task/agent fixes. None of
+   the 52 commits touches `static/css/`, `tests/css_snapshot/`,
+   `scripts/css_snapshot.py`, `.github/workflows`, or the Playwright pin — a
+   baseline recorded against this tree stays valid across the sixth sync.
+4. **`Deploy GitHub Pages` — red on `main` push** (run `53270406113`, 2027-01-02T08:09Z,
+   25 s): fails in `actions/configure-pages` ("Not Found"). Almost certainly the
+   repo's GitHub Pages site is not enabled/configured (deployment/config issue,
+   not code). **Owner-only fix** — see §2a.
+
+## 2a. USER-ONLY (owner) tasks — things nobody can do from this sandbox
+
+Do these (any order except where noted):
+
+- [ ] **Re-record the CSS snapshot baseline** on your machine (this sandbox cannot
+  reach the Chromium CDN): `git checkout main && git pull && npm ci &&
+  npx playwright install chromium && python scripts/css_snapshot.py --write-baseline`
+  → verify `--check` prints `computed styles match the baseline` → commit
+  `tests/css_snapshot/baseline.json` (push via PR per convention, merge commit) →
+  confirm shard 3/6 green on `main`. *Unblocks the only failing gate on `main`.*
+- [ ] **GitHub Pages**: fix `Deploy GitHub Pages` (Settings → Pages — enable it and
+  point Source at the right branch/path, or retire the workflow if Pages is unused;
+  the failure is in `configure-pages`, before any build). Red on every push until fixed.
+- [ ] **`pull_request_target` startup_failure** (`ci / PR checks`): check
+  Settings → Actions → permissions for this repo (app token gets 403 on
+  `actions/permissions`). If the repo restricts `pull_request_target`, either allow
+  it for this workflow or retire it; do not weaken its scripts just to turn it green.
+- [ ] **Sixth sync conflict (issue #44)**: needs its own session/branch
+  (`sync/manual-1f033110`), merge PR with a merge commit. Assign to an agent session
+  with full-repo write access, or resolve per the playbook in issue #44. Do not fold
+  it into anything else.
+- [ ] After each fix on `main`, confirm the post-merge CI run (`gh run list --branch main`)
+  ends with shard 3/6 green and Pages green (once configured).
+- [ ] Decide whether `Android`/Firebase/`Deploy` workflows should exist at all on
+  this fork (if Pages is unused, say so and the workflow can be removed in the next
+  sync PR — do not disable gates ad hoc).
 4. **Chromium application regressions (1/4) (2/4) (3/4)** pending on the last run at
    the time of writing; (4/4) passed. Expected green; confirm via `gh pr checks 43`
    or the post-merge `main` run.
@@ -86,9 +123,14 @@ Fifth upstream sync (see `UPSTREAM_SYNC.md` sync log, 2026-01-01 row, annotated
    `upstream-sync.yml` automation open its PR (it runs on pushes to `main`) or run
    the fast path in `UPSTREAM_SYNC.md`. Conflicts expected: none in the CSS/snapshot
    area (untouched). After it merges, `gh pr checks` for its run is the oracle.
-3. **Root-cause `ci / PR checks` startup_failure** — owner checks repo Settings →
+3. **Sixth sync (issue #44)** — dedicated session on a fresh `sync/manual-1f033110`
+   branch; resolve the 5 conflicted files per the issue playbook; `upstream_sync.py
+   --check-only`; PR into `main` with a merge commit.
+4. **Root-cause `ci / PR checks` startup_failure** — owner checks repo Settings →
    Actions for `pull_request_target` restrictions.
-4. **Unrun/unverified backlog** (full list in WORKLIST.md): full-boot smoke with real
+5. **Fix `Deploy GitHub Pages`** — owner enables/configures Pages (or the workflow is
+   retired via a reviewed PR if unused).
+6. **Unrun/unverified backlog** (full list in WORKLIST.md): full-boot smoke with real
    keys; end-to-end agent-team boot; `test_email_reader_text_edits.py` local anomaly
    (only if it reproduces on CI/main); upstream CI health remains unverifiable
    (runs are `null`/`cancelled`).
