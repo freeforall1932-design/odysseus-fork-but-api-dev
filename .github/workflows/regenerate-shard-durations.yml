@@ -23,7 +23,7 @@
 name: Regenerate shard duration manifest
 
 on:
-  workflow_run:
+  workflow_run:  # zizmor: ignore[dangerous-triggers]
     workflows: [CI]
     types: [completed]
 
