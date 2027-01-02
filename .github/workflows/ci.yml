@@ -122,6 +122,33 @@ jobs:
       # pyproject.toml). Pinned to the ruff version the config was verified with.
       - run: python -m pip install --quiet ruff==0.17.8 && ruff check --select F821,F811 app.py core routes src services
 
+  install-sh-check:
+    name: install.sh static and argument checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # install.sh is the one-command native installer; until now it had no
+      # CI coverage at all. These checks are static or use only the argument
+      # parser, so they never start a real install or touch the network.
+      - name: Syntax-check the script
+        run: bash -n install.sh
+      - name: Verify --help prints usage and exits 0
+        run: |
+          out="$(./install.sh --help)"
+          echo "$out"
+          grep -q -- "--dev" <<<"$out"
+          grep -q -- "--optional" <<<"$out"
+      - name: Verify unknown option exits non-zero
+        run: |
+          if ./install.sh --not-a-real-option >/dev/null 2>&1; then
+            echo "::error::install.sh accepted an unknown option and exited 0"
+            exit 1
+          fi
+          echo "Unknown option correctly rejected."
+
   python314-smoke:
     name: Python 3.14 smoke (compile + env reference)
     runs-on: ubuntu-24.04
