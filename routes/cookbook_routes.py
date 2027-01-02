@@ -75,6 +75,7 @@ from routes.cookbook_helpers import (
     _append_vllm_linux_preflight_lines, _ollama_bind_from_cmd, _pip_install_fallback_chain,
     _pip_install_no_cache, _user_shell_path_bootstrap, _venv_safe_local_pip_install_cmd,
     _diagnose_serve_output, run_ssh_command_async, run_scp_async, run_local_tmux_launch_async,
+    save_stored_hf_token,
     _append_pip_install_runner_lines, _pip_install_command_without_break_system_packages,
     _normalize_llama_cpp_python_cache_types,
     _append_llama_server_shim_definition_lines,
@@ -3223,6 +3224,47 @@ def setup_cookbook_routes() -> APIRouter:
         except Exception:
             pass
         return {"ok": True, "preserved": len(preserved)}
+
+    @store_transaction(lambda: _cookbook_state_path)
+    def _store_hf_token(token):
+        save_stored_hf_token(token, state_path=_cookbook_state_path)
+
+    class CookbookHfTokenRequest(BaseModel):
+        token: str = ""
+
+    @router.post("/api/cookbook/hf-token")
+    async def set_cookbook_hf_token(request: Request, req: CookbookHfTokenRequest):
+        """Store the Hugging Face token typed into Cookbook -> Settings.
+
+        Admin-gated like the other state writers: the value lands in the same
+        cookbook_state.json that the serve and download builders read back
+        through `load_stored_hf_token()`.
+
+        Why a route of its own: the debounced state sync runs its body through
+        `_stripStateSecrets()` (static/js/cookbookRunning.js), which deletes
+        `env.hfToken` from every POST, so `/api/cookbook/state` never receives
+        the token and the Settings field could not persist (#6361). That
+        redaction stays exactly as it is; this explicit call is the only writer,
+        and the reply reports what is now stored rather than what was typed.
+        """
+        require_admin(request)
+        await asyncio.to_thread(_store_hf_token, req.token)
+        # Answer from what is on disk now, not by echoing the request: the reply
+        # is the same projection GET /state serves, so the field renders the
+        # server's own configured flag and mask. Refreshing the GET /state cache
+        # with that projection is what the state POST does for the same reason.
+        saved = _state_for_client(json.loads(_cookbook_state_path.read_text(encoding="utf-8")))
+        _state_get_cache.update({
+            "ts": time.monotonic(),
+            "mtime": _cookbook_state_path.stat().st_mtime,
+            "value": saved,
+        })
+        env = saved.get("env") or {}
+        return {
+            "ok": True,
+            "hfTokenConfigured": bool(env.get("hfTokenConfigured")),
+            "hfTokenMasked": env.get("hfTokenMasked") or "",
+        }
 
     @router.get("/api/cookbook/hf-latest")
     async def hf_latest(

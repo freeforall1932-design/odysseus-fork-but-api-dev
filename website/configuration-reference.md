@@ -67,7 +67,7 @@ The source tree reads **169** `ODYSSEUS_*` variables: 102 an operator may want t
 | `ODYSSEUS_COPILOT_CLIENT_ID` | `'01ab8ac9400c4e429b23'` | `src/copilot.py` | GitHub OAuth client id for the Copilot device flow. The default is the public VS Code client id; override it only with your own allow-listed app. |
 | `ODYSSEUS_DEEPSEEK_REASONING_EFFORT` | `'high'` | `src/llm_core.py` | Reasoning effort for DeepSeek. Only `high` and `max` are accepted; any other value falls back to the default. |
 | `ODYSSEUS_EDITOR_AGENT_BASES` | *unset* | `src/editor_agent_model.py` | Comma-separated base URLs for the image-editor agent backends; a single base URL in the model endpoint config wins over this list. |
-| `ODYSSEUS_FIRST_TOKEN_TIMEOUT` | `''` | `src/llm_core.py` | Seconds a local endpoint may stay silent before the first streamed token. By default 60 plus time for a long prompt, up to the stream timeout. A server that reports reading progress gets the full allowance again after each step. `0` turns the limit off. |
+| `ODYSSEUS_FIRST_TOKEN_TIMEOUT` | `''` | `src/clean_agent_preview.py` (+1 more) | Seconds a local endpoint may stay silent before the first streamed token. By default 60 plus time for a long prompt, up to the stream timeout. A server that reports reading progress gets the full allowance again after each step. `0` turns the limit off. |
 | `ODYSSEUS_IMAGE_OPS_BASE` | `''` | `routes/gallery/gallery_routes.py` | Base URL of the image-operations backend (inpaint, outpainting and style transfer); a trailing slash is stripped before use. |
 | `ODYSSEUS_KEY_POOL_DISABLED` | `''` | `src/key_pool.py` | Set to 1 to turn off multi-key rotation entirely (every request uses the endpoint's own key). Useful for isolating a misbehaving provider pool; a pool needs two keys anyway, so most installs never set it. |
 | `ODYSSEUS_LLM_PACING` | *unset* | `src/llm_pacing.py` | Set to 0 to stop spacing chat/agent calls to providers with a published rate limit (OpenRouter :free, NVIDIA NIM, Groq). On by default because it is what keeps a burst of turns from coming back as 429; local and paid endpoints are never paced either way. |
@@ -100,7 +100,7 @@ The source tree reads **169** `ODYSSEUS_*` variables: 102 an operator may want t
 
 | Variable | Default | Read in | What it does |
 |---|---|---|---|
-| `ODYSSEUS_BROWSER_AUTO_INSTALL` | `'1'` | `src/browser_tool.py` | Odysseus downloads the browser tool and a Chrome (about 200 MB) when they are missing. Set to 0, false, no, off or empty to turn that off. |
+| `ODYSSEUS_BROWSER_AUTO_INSTALL` | `'1'` | `src/browser_tool.py` | Odysseus downloads the browser tool and the ungoogled-chromium browser (about 200 MB) when they are missing. Set to 0, false, no, off or empty to turn that off. To use your own browser, set AGENT_BROWSER_EXECUTABLE_PATH to its program. |
 | `ODYSSEUS_BROWSER_EXECUTABLE` | `''` | `src/builtin_mcp.py` | Absolute path to the Chrome or Chromium binary. Empty searches the usual names, then lets Playwright MCP pick its own browser. |
 | `ODYSSEUS_BROWSER_ISOLATED` | `'1'` | `src/builtin_mcp.py` | Security-relevant. On by default, adding `--isolated` so each browser session starts clean. Set 0, false or no to keep a persistent profile. |
 | `ODYSSEUS_BROWSER_MCP_CACHE` | `os.path.join(DATA_DIR, 'local', 'playwright-mcp-cache')` | `src/builtin_mcp.py` | Cache directory handed to the browser MCP server, so its npm download survives a container rebuild. |
