@@ -444,6 +444,11 @@ jobs:
           PYTEST_SHARD: ${{ matrix.shard }}
           PYTEST_COLLECTION_EXPORT: ${{ runner.temp }}/pytest-collection.json
           TEST_WHEELHOUSE: ${{ runner.temp }}/test-wheelhouse
+          # Enforce full manifest coverage only on main, where
+          # regenerate-shard-durations.yml re-measures and commits the manifest
+          # after each CI run. On PRs and dev pushes the manifest may legitimately
+          # be stale until that job runs, so the test skips the coverage check.
+          SHARD_MANIFEST_STRICT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
         run: |
           scripts/test-isolated python -m pytest -q -rs --durations=25 --shard "$PYTEST_SHARD" \
             --junitxml="$RUNNER_TEMP/pytest-report.xml" \

@@ -64,7 +64,7 @@ MOBILE_LAYOUT_DURATION_SECONDS = 48.0
 DEFAULT_DURATIONS_FILENAME = ".shard_durations.json"
 
 # Supported manifest schema versions.
-SUPPORTED_MANIFEST_VERSIONS = {1}
+SUPPORTED_MANIFEST_VERSIONS = {2}
 
 _SHARD_SPEC_PATTERN = re.compile(r"\A(\d+)/(\d+)\Z")
 
@@ -147,6 +147,13 @@ def load_duration_manifest(
 
     version = data.get("version")
     if type(version) is not int or version not in SUPPORTED_MANIFEST_VERSIONS:
+        return None
+
+    # v2 records where the durations came from (which revision and CI run), so a
+    # stale manifest can be identified from the file alone. v1 had no
+    # provenance and was retired in favour of this; both are rejected here.
+    provenance = data.get("provenance")
+    if version >= 2 and not isinstance(provenance, dict):
         return None
 
     raw_durations = data.get("durations")
