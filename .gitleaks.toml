@@ -62,6 +62,21 @@ regexes = [
   '''^sk-LEAKTEST-123456$''',
 ]
 
+# Downstream (this repository only): the second NVIDIA-shaped fixture in
+# tests/test_hermes_router.py ("Hermes: pick-then-pace key selection" and the
+# LiteLLM floor fix, commits 841b42e1 and d399d9bb) was the literal below until
+# it was assembled at runtime like its sibling fixture. It is a made-up
+# placeholder, never a real credential, but it has enough entropy to trip the
+# generic-api-key rule and `gitleaks git` scans history. Anchored to that
+# exact string only.
+[[allowlists]]
+description = "Historical downstream second NVIDIA-shaped test fixture (not a credential)"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = [
+  '''^nvapi-secondkey12345678$''',
+]
+
 # Downstream (this repository only): the replaceable Chatbox AI licence fixture
 # in tests/test_provider_chatbox_routes.py used to be the literal below. The test
 # mocks the HTTP layer, so it was never a usable credential, and the fixture is

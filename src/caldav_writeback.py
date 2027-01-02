@@ -17,9 +17,8 @@ network.
 """
 
 import asyncio
-from datetime import datetime
 import logging
-from datetime import timezone
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 

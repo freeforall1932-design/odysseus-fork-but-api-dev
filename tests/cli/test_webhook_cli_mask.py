@@ -33,5 +33,5 @@ def test_default_task_webhook_url_uses_current_task_prefix(monkeypatch):
     cli = load_script("odysseus-webhook")
 
     assert cli._task_webhook_url(None, "task-1", "secret") == (
-        "http://localhost:7000/api/tasks/task-1/webhook/secret"
+        "http://localhost:7011/api/tasks/task-1/webhook/secret"
     )

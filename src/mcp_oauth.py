@@ -30,7 +30,7 @@ def _resolve_redirect_base() -> str:
     return (
         os.environ.get("OAUTH_REDIRECT_BASE_URL")
         or os.environ.get("APP_PUBLIC_URL")
-        or f"http://localhost:{os.environ.get('APP_PORT', '7000')}"
+        or f"http://localhost:{os.environ.get('APP_PORT', '7011')}"
     ).rstrip("/")
 
 

@@ -290,7 +290,12 @@ async def test_subprocess_cwd_is_workspace_e2e(ws, admin):
     """python tool runs with cwd = workspace (OS-agnostic probe)."""
     _, r = await execute_tool_block(_block("python", "import os; print(os.getcwd())"), owner="a", workspace=ws)
     assert r["exit_code"] == 0
-    expected_cwd = "/workspace" if "filesystem" in r["containment"]["enforced"] else ws
+    confinement = r["containment"]
+    # bwrap bind-mounts the workspace at /workspace; landlock enforces the
+    # filesystem rules in place and does not remap the path (see
+    # src.containment.mounts_workspace).
+    workspace_mounted = "filesystem" in confinement["enforced"] and confinement.get("mechanism") != "landlock"
+    expected_cwd = "/workspace" if workspace_mounted else ws
     assert os.path.realpath(r["output"].strip()) == os.path.realpath(expected_cwd)
 
 
@@ -421,6 +426,23 @@ def test_browse_marks_root_unselectable_and_vet_endpoint(monkeypatch):
     assert default(request=object()) == {"ok": False, "path": None}
 
 
+def test_default_workspace_falls_back_to_data_workspace(monkeypatch, ws):
+    import routes.workspace_routes as wr
+    import src.constants as constants
+
+    router = wr.setup_workspace_routes()
+    default = next(r.endpoint for r in router.routes if r.path == "/api/workspace/default")
+
+    monkeypatch.setattr(wr, "get_current_user", lambda req: "admin")
+    monkeypatch.setattr(wr, "owner_is_admin_or_single_user", lambda owner: True)
+    monkeypatch.delenv("ODYSSEUS_WORKSPACE_DEFAULT", raising=False)
+    monkeypatch.setattr(constants, "DATA_DIR", str(ws))
+
+    expected = os.path.realpath(os.path.join(str(ws), "workspace"))
+    assert default(request=object()) == {"ok": True, "path": expected}
+    assert os.path.isdir(expected)
+
+
 # ── send-time privilege gate (no path oracle for non-admins) ────────────
 
 def test_request_workspace_gate(ws, monkeypatch):
@@ -512,3 +534,21 @@ def test_persisted_session_workspace_does_not_override_request_result(monkeypatc
         current_rejected="/bad/request",
     ) == ("", "/bad/request")
     assert calls == []
+
+
+def test_default_request_workspace_is_admin_only_and_portable(monkeypatch, ws):
+    import routes.chat_routes as cr
+    import src.constants as constants
+    import src.tool_security as security
+
+    monkeypatch.setattr(cr, "effective_user", lambda req: "admin")
+    monkeypatch.setattr(security, "owner_is_admin_or_single_user", lambda owner: True)
+    monkeypatch.delenv("ODYSSEUS_WORKSPACE_DEFAULT", raising=False)
+    monkeypatch.setattr(constants, "DATA_DIR", str(ws))
+
+    expected = os.path.realpath(os.path.join(str(ws), "workspace"))
+    assert cr._default_request_workspace(object()) == expected
+    assert os.path.isdir(expected)
+
+    monkeypatch.setattr(security, "owner_is_admin_or_single_user", lambda owner: False)
+    assert cr._default_request_workspace(object()) == ""

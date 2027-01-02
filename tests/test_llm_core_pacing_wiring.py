@@ -89,6 +89,28 @@ def test_stream_is_paced_before_dispatch(monkeypatch, paced):
     assert paced, "stream_llm dispatched without pacing"
 
 
+def test_local_stream_is_not_paced(monkeypatch, paced):
+    # The non-stream local path is covered by test_unpaced_host_is_not_paced;
+    # the stream path must not gain pacing latency for local endpoints either,
+    # since upstream now defaults local calls to streaming.
+    async def fake_inner(url, model, messages, **kwargs):
+        yield 'data: {"choices": [{"delta": {"content": "hi"}}]}'
+        yield "data: [DONE]"
+
+    monkeypatch.setattr(llm_core, "_stream_llm_inner", fake_inner)
+
+    async def collect():
+        return [chunk async for chunk in llm_core.stream_llm(
+            "http://localhost:11434/v1/chat/completions", MODEL,
+            [{"role": "user", "content": "hi"}],
+            headers={"Authorization": "Bearer local"},
+        )]
+
+    chunks = asyncio.run(collect())
+    assert any("hi" in c for c in chunks)
+    assert not paced, "local stream dispatches must not be paced"
+
+
 def test_unpaced_host_is_not_paced(monkeypatch, paced):
     posted = []
 
@@ -101,7 +123,7 @@ def test_unpaced_host_is_not_paced(monkeypatch, paced):
     asyncio.run(llm_core.llm_call_async(
         "http://localhost:11434/v1/chat/completions", MODEL,
         [{"role": "user", "content": "hi"}],
-        headers={"Authorization": "Bearer local"}, max_retries=1,
+        headers={"Authorization": "Bearer local"}, max_retries=1, stream=False,
     ))
     assert posted  # the call happened
     assert not paced, "local endpoints must not gain pacing latency"

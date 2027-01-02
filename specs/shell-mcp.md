@@ -111,9 +111,9 @@ Current exposure path:
 - `src.tool_security` blocks all `mcp__*` tools for non-admin/public users;
 - `src.tool_execution` dispatches received `mcp__*` calls to `McpManager.call_tool()`.
 
-Per-server disabled MCP tools currently hide tools from prompts/schemas while listings still return tools with disabled metadata. They are not a complete execution-time gate if a disabled qualified name reaches tool execution. Plan mode additionally asks `McpManager.plan_mode_blocked_mcp()` to hide write/unknown MCP tools and add qualified names to the runtime disabled set for that turn.
+Tools that are disabled for a server are left out of prompts and schemas, while listings still return them with disabled metadata. A call that names one anyway is refused when it is bound to the server (`src.agent_runtime.remote_resources`). Plan mode offers no MCP tools at all (`PLAN_MODE_UNQUALIFIED_DENY`).
 
-After model-visible external/workspace context, arbitrary MCP actions classify fail-high and require an exact one-use approval unless a specific low-impact capability classification says otherwise. MCP results are marked external-untrusted for continuation security even when a call returns a failed status with remote payload.
+After model-visible external/workspace context, arbitrary MCP actions classify fail-high and require an exact one-use approval unless a specific low-impact capability classification says otherwise. The tools that a server trusted by an administrator declares with `readOnlyHint: true` have such a classification. After outside text and private data they ask again, unless the server declares `openWorldHint: false` (see `specs/agent-tools.md`). MCP results are marked external-untrusted for continuation security even when a call returns a failed status with remote payload.
 
 ## Degraded And Platform Behavior
 
@@ -123,7 +123,7 @@ After model-visible external/workspace context, arbitrary MCP actions classify f
 - Missing or uncached browser NPX package is optional and log-only during built-in startup; startup should not perform an implicit package download.
 - Windows does not support POSIX PTY/tmux paths; streaming falls back to pipes or detached logfile behavior.
 - Docker images include selected shell dependencies and the Docker CLI, but host Docker socket access from inside the app container remains unavailable unless the operator explicitly enables `docker/host-docker.yml`/`ODYSSEUS_ENABLE_HOST_DOCKER=true` and mounts a real socket.
-- OAuth supports Google `installed` or `web` key shapes, a remote paste-back exchange page, and generic Streamable HTTP OAuth token storage through encrypted `McpServer.oauth_tokens`. Valid JSON values that are not objects are treated as empty token state and replaced by an object on the next write. Google and generic MCP OAuth share `src.mcp_oauth.REDIRECT_URI`, built from `OAUTH_REDIRECT_BASE_URL`, then `APP_PUBLIC_URL`, then `http://localhost:${APP_PORT:-7000}`, plus `/api/mcp/oauth/callback`. Reverse proxies, public domains, and Docker host-port mappings should set an explicit public base because container bind state cannot infer the browser origin.
+- OAuth supports Google `installed` or `web` key shapes, a remote paste-back exchange page, and generic Streamable HTTP OAuth token storage through encrypted `McpServer.oauth_tokens`. Valid JSON values that are not objects are treated as empty token state and replaced by an object on the next write. Google and generic MCP OAuth share `src.mcp_oauth.REDIRECT_URI`, built from `OAUTH_REDIRECT_BASE_URL`, then `APP_PUBLIC_URL`, then `http://localhost:${APP_PORT:-7011}`, plus `/api/mcp/oauth/callback`. Reverse proxies, public domains, and Docker host-port mappings should set an explicit public base because container bind state cannot infer the browser origin.
 - `services.shell.service` remains a transitional/simple facade separate from route-level compatibility behavior.
 
 ## Security And Provenance

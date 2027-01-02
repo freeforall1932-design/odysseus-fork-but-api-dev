@@ -12,6 +12,59 @@ merge commits that link the fork's history. Track A (A1–A6) + Hermes harness s
 The litellm pin question is resolved in `docs/LITELLM_PIN_RESEARCH.md` (shipped floor
 `>=1.100.4`; `1.82.9` is not installable and admits 20 advisories).
 
+## Fifth sync — leftover, unfinished, unrun (2027-01-02, PR #43) — MERGED RED, fix deferred to later session
+
+`arena/ad007235-odysseus-fork-but-api-dev` (branched from `main` @ `58b8d7d`,
+upstream `dev` @ `63875932c6` merged at `73689073`) was **merged with the
+shard-3/6 CSS snapshot check red by explicit owner decision on 2027-01-02**, with
+everything below recorded for the later session. Do the "Later session" items
+**first** in the next work session — until §1 lands, `main` is red on shard 3/6
+and that gate carries no signal.
+
+**Later session — do these in order**
+1. [ ] **Re-record the CSS computed-style snapshot baseline** on a CI-equivalent
+   machine (Chromium 161 / Playwright 1.66.1): `python scripts/css_snapshot.py --write-baseline`,
+   sanity-check with `--check`, commit `tests/css_snapshot/baseline.json`. Do **not**
+   hand-edit it; do **not** skip/weaken the test. Then confirm shard 3/6 green on
+   `main`. All forensics: `CSS_SNAPSHOT_BASELINE_FINDINGS.md` (all 72 variants drift;
+   `login/body` proves no cascade cause; HEAD carries upstream's stale `9445247d…`
+   baseline instead of the fork's `d66bed59…`).
+2. [ ] **Sixth upstream sync** — upstream `dev` moved 52 commits past `63875932c6` to
+   tip `1f033110` (releases 1.0.8 `134d35a7` / 1.0.9 `b6b6d326` + ~50 agent/Ajax/task fixes;
+   129 files, +6,025/−385). Fork mirror `freeforall1932-design/odysseus-fork-but-api@dev`
+   is identical (verified), so the sync automation (`upstream-sync.yml`, runs on pushes
+   to `main`) can open the PR by itself, or use the fast path in `UPSTREAM_SYNC.md`.
+   Zero changes in that range touch `static/css/`, `tests/css_snapshot/`,
+   `scripts/css_snapshot.py`, `.github/workflows`, or the Playwright pin — the baseline
+   re-recorded in step 1 stays valid across this sync.
+3. [ ] **Root-cause `ci / PR checks`** (`pr-description-check.yml`, `pull_request_target`)
+   `startup_failure` in ~0 s — seen twice (`53218987449`, `53268669044`). Not in
+   `statusCheckRollup`; `gh run view` blames "a workflow file issue"; no logs. Ask the
+   owner to check repo Actions settings for `pull_request_target` restrictions (token
+   gets 403 on `actions/permissions`). Red on every push until root-caused.
+4. [ ] Re-check `gh pr checks 43` / post-merge `main` run — confirm
+   `Chromium application regressions (1/4)-(3/4)` finished green (they were pending when
+   PR #43 was merged).
+
+**Unrun / unverified (owner or CI must do)**
+- [ ] Diagnose `ci / PR checks` (`pr-description-check.yml`, `pull_request_target`) `startup_failure` in ~0 s — now seen twice (`53218987449`, `53268669044`). Not in `statusCheckRollup`; `gh run view` blames "a workflow file issue"; no logs. Ask the owner to check repo Actions settings for `pull_request_target` restrictions (token gets 403 on `actions/permissions`). Not merge-blocking, but red on every push until root-caused.
+- [ ] Full-boot smoke with real keys (`uvicorn app:app`, `POST /api/hermes/run` end-to-end) — open since the previous handoff.
+- [ ] Upstream `dev` CI health — unknown; upstream runs all `null`/`cancelled`. Do not cite upstream red/green as evidence.
+- [ ] `tests/test_email_reader_text_edits.py::test_cut_and_joined_mail_stays_text` — node exit 1 locally; **absent** from CI failure lists (attempt-2 junit shows only the snapshot test). Treat as sandbox artifact; only act on a CI repro.
+- [ ] 43 shard-3 browser/JS test files — not runnable in the sandbox (no Chromium, no `tmux`); CI is the only oracle for them.
+- [ ] Attempt-1 junit (`pytest-junit-3-6 (1).zip` in the owner's Drive folder) never diffed byte-wise vs attempt 2 — only both jobs' step-20 failure is confirmed.
+
+**Carried over (still open, unchanged)**
+- [ ] Track B follow-ups from the 2026-10-31 Q&A: B3 (prefill rejection), B4 (adaptive buffer), B7 (sync rotation), B8 (200-with-error body), B9 (Chatbox `Instance-Id` header), B10 (browser test), B11 (editable priority), B13 (order-dependent tests).
+- [ ] End-to-end agent-team boot verification (Track A shipped on PR #27; runtime smoke never done).
+- [ ] Security audit of the key pool + PII path (needs approval before it runs).
+
+**Known non-goals / do-not-chase**
+- `pip-audit (advisory)` red — `continue-on-error: true`; the failure is pip-audit's faked env vs `soupsieve>=4.0.0` (CPython ≥3.11.5), not our dependency tree.
+- Sandbox Python 3.11.2 vs repo floor 3.11.5 — local-only `app.py` shim (`ODYSSEUS_UNTESTED_INTERPRETER_DIAGNOSTIC=1`); keep it out of commits.
+- Missing `bubblewrap`/`tmux`, ext4 inode artifacts, soupsieve artifacts — environmental.
+- PR #43: **merged 2027-01-02 with shard 3/6 red (owner decision)** — see Later session §1. Base `main`; merge commit; PR body and gates unchanged — keep them.
+
 ## Decisions this worklist implements (from the Q&A)
 
 | Question | Answer | What it means here |

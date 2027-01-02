@@ -1,100 +1,114 @@
 # Session Handoff
 
-## Current state — 2026-12-14, Hermes harness + agent team on the sync branch
+## Current state — 2027-01-02 (UTC), PR #43 merged with one red gate (owner decision)
 
 | | |
 |---|---|
-| Branch | `arena/11068fbe-odysseus-fork-but-api-dev` |
-| Base | `main` @ `ec6bcdb0`; upstream sync merge `6456ebf4` on top |
-| Upstream baseline | `freeforall1932-design/odysseus-fork-but-api` @ `57c3bcea` (278 commits, PR #7465) |
-| Downstream delta | ~110 files (sync merge + Hermes/team/Track A) |
-| Verification | `upstream_sync.py --check-only` 29/29 · 314 targeted tests + 3 live-router stub tests pass · `verify_harness.py` 8/8 (repo + standalone) |
+| Branch | `arena/ad007235-odysseus-fork-but-api-dev` → **merged into `main`** (merge commit; PR #43) |
+| Base | `main` @ `58b8d7d`; upstream sync merge `73689073` (dev @ `63875932c6`) on top |
+| Upstream baseline | upstream `odysseus-dev/odysseus` `dev` @ `63875932c6`; **52 commits behind since** (tip `1f033110`, releases 1.0.8/1.0.9) |
+| Merge method | merge commit, base `main` (per fork rule; never squash/rebase sync PRs) |
+| CI at merge | 29 pass · 1 skipping · **1 fail (`Python tests (pytest 3/6)`, deterministic)** |
+| Tracked as | **Later-session fix** — see §3 and WORKLIST.md "Later session" |
 
-Everything below is on this branch. Merge with a **merge commit**; never squash or
-rebase — the branch carries the upstream merge commit that links the fork's
-history (`UPSTREAM_SYNC.md`).
+The owner explicitly approved merging with the shard-3/6 CSS snapshot check red,
+with the fix deferred to a later session and everything broken recorded here and
+in `WORKLIST.md` / `CHANGELOG.md` / `CSS_SNAPSHOT_BASELINE_FINDINGS.md` / `UPSTREAM_SYNC.md`.
 
-## 1. Upstream sync (done)
+## 1. What this branch was
 
-`git merge --no-ff source/dev` at base `ef3467e8`, tip `57c3bcea`, 1,454 files.
-Five conflicts resolved by hand:
+Fifth upstream sync (see `UPSTREAM_SYNC.md` sync log, 2026-01-01 row, annotated
+2027-01-02) plus the fork's own work since PR #42:
 
-| File | Resolution |
-|---|---|
-| `core/database.py` | kept modern `sqlalchemy.orm` imports + upstream `deferred`, added `AgentTeamRun`/`AgentTeamStep` |
-| `src/llm_core.py` | merged the downstream key-rotation loop with upstream's authority check + `Optional[float]` |
-| `static/sw.js` | `CACHE_NAME` `v1200` kept, providerHub + settings-graph precache entries kept |
-| `tests/test_tls_overrides_scope.py` | kept **both** allowlist entries |
-| `website/configuration-reference.md` | regenerated (167 vars) |
+- `7c76af35` feat(setup): one-command native install, port default 7011 everywhere
+- `e7d9f7de` fix(lint): restore ruff F821/F811 gate
+- `86a950fa` fix(ci): close two pre-existing gates red on `main` (gitleaks fixture + env reference)
+- `f6e279e9` docs: improvement review, opencode architecture study, native port guard
+- `3433fe88` / `89e46803` fix(tests) + converge pytest gates onto the downstream tree
+- `741ef5b3` docs(sync): record the fifth-sync pytest-gate deterministic fixes
+- `1cef8a1a` / `989bcc03` docs(sync): handoff/worklist/changelog/findings (incl. the
+  recurring `pull_request_target` startup_failure note)
 
-Fast path (sandbox clones shallow — unshallow first):
+## 2. What is red / broken right now (all known, none fixed at merge)
 
-```bash
-git fetch --unshallow origin
-git remote add source https://github.com/freeforall1932-design/odysseus-fork-but-api.git
-git fetch source --no-tags
-git merge --no-ff --no-commit source/dev
-python .github/scripts/upstream_sync.py --check-only
-```
+1. **`Python tests (pytest 3/6)` — FAILURE, deterministic across 3 runs.**
+   Failing test: `tests/test_css_computed_style_snapshot.py::test_computed_styles_match_the_committed_baseline`
+   (`computed styles moved against tests/css_snapshot/baseline.json`, all 72
+   variants; `login/body` included). Root cause: HEAD carries upstream's
+   `18c35e51` baseline (`9445247d7eee4d64`, Playwright 1.63-era Chromium), which
+   cannot reproduce under today's fork CI (Playwright 1.66.1 / Chrome 161); the
+   fork's own CI-matched baseline from PR #42 (`d66bed59079bbf3f`) is equally
+   unusable here (~6,100 CSS lines and 9 inventory entries moved since).
+   Run occurrences: `53218990064` (attempts 1–2), `53268850856` (docs push; job
+   `164964605768`, step "pytest (shard 3/6)", 07:54:54Z→08:04:03Z).
+   **Fix:** re-record on a CI-equivalent machine — `python scripts/css_snapshot.py --write-baseline`
+   (see §3). Evidence: `CSS_SNAPSHOT_BASELINE_FINDINGS.md`.
+2. **`ci / PR checks` (`.github/workflows/pr-description-check.yml`, `pull_request_target`) —
+   `startup_failure` in ~0 s on every push.** Seen on `53218987449` and
+   `53268669044`. Not in `statusCheckRollup`, no logs, no merge-blocking effect,
+   but red on every push until root-caused. Suspected repo-level restriction on
+   `pull_request_target` (app token gets 403 on `actions/permissions`); needs
+   owner eyes in Settings → Actions. Not a code bug as far as anyone can tell.
+3. **Upstream moved on — this merge is 52 commits behind upstream.** `dev` tip is
+   `1f033110` (releases 1.0.8 `134d35a7` / 1.0.9 `b6b6d326` + ~50 Ajax/task/agent
+   fixes). The fork mirror `freeforall1932-design/odysseus-fork-but-api@dev` is
+   identical (verified 2027-01-02), so a clean sixth sync can run immediately via
+   the usual automation or the fast path in `UPSTREAM_SYNC.md`. **It was NOT folded
+   into PR #43** (scope). None of the 52 commits touches `static/css/`,
+   `tests/css_snapshot/`, `scripts/css_snapshot.py`, `.github/workflows`, or the
+   Playwright pin — so a baseline recorded against this tree stays valid across
+   the sixth sync.
+4. **Chromium application regressions (1/4) (2/4) (3/4)** pending on the last run at
+   the time of writing; (4/4) passed. Expected green; confirm via `gh pr checks 43`
+   or the post-merge `main` run.
+5. **`pip-audit (advisory)`** passes now; advisory job, `continue-on-error`, do not chase.
+6. Local-sandbox limitations unchanged (Python 3.11.2 vs floor 3.11.5; no Chromium;
+   `tmux` stub; undiagnosed local-only
+   `test_email_reader_text_edits.py::test_cut_and_joined_mail_stays_text` — does not
+   appear in CI failures; treat as sandbox-only).
 
-## 2. Hermes Lite harness + agent team (Track A)
+## 3. Later-session order of operations (do these before relying on CI)
 
-One paced multi-API orchestrator, two skins: in-app (`src/hermes_*.py`,
-`routes/hermes_routes.py`) and standalone (`hermes-lite-harness/`, generated by
-`scripts/sync_hermes_standalone.py`, drift-checked by
-`tests/test_hermes_standalone_twin.py`).
+1. **Re-record the CSS baseline** in a Chromium-161 environment (owner's machine):
 
-- **Pacing** — `src/hermes_pacer.py`: per-key monotonic min-interval + sliding
-  60s window + optional daily cap. NVIDIA NIM 38 RPM / 1.60 s / parallel 1;
-  OpenRouter `:free` 18 RPM / 3.40 s / parallel 1, `num_retries=0`, 50 or 1,000
-  req/UTC day. The pacer refuses **before** dispatch, so a `429` (which counts
-  against the `:free` daily cap) is never the thing that teaches the limiter.
-- **Models** — `src/hermes_models.py`: Tier A/B/C catalogue, `EXCLUDED`
-  (Mistral Large 4, `flux-3-image-klein`, `nemotron-3.5-parse`,
-  `parakeet-tdt-0.6b`, `google/gemma-4-*:free`), `autofill_from_env()` so no
-  manual YAML is needed.
-- **Router** — `src/hermes_router.py`: `litellm.Router` in-process, live NIM
-  `/v1/models` slug validation, degraded fallback to `llm_core` when litellm is
-  absent. The live path is now proven: `tests/test_hermes_router_e2e.py` drives
-  a real `litellm.Router` at a local stub (litellm 1.113.4) and asserts the
-  completion returns, a `429` is not retried, and the pacer waits ≥1.60 s.
-  Pacing is chosen per deployment `api_base` (NIM 1.60 s / `:free` 3.40 s) and
-  applied to every key behind a group.
-- **Privacy** — `src/hermes_pii.py`: regex scrubber (keys, tokens, email, card,
-  SSN) on by default for `:free` pools.
-- **Harness** — `src/hermes_harness.py`: ReAct loop, one tool call per turn,
-  compaction, step/call caps. Tools in `src/hermes_tools.py` are sandboxed to the
-  workspace with `shell=False`.
-- **Agent team** — `src/agent_team.py`: architect → implementer → reviewer over
-  one shared brief, `REVISE` loop (2 rounds, 10-call cap), parallel-safe roles,
-  RAG memory (`team:<run_id>:<role>`), persisted as `AgentTeamRun`/
-  `AgentTeamStep`, streamed by `POST /api/team/run`, rendered in the provider-hub
-  **Team** tab.
+   ```bash
+   git checkout main && git pull
+   npm ci && npx playwright install chromium
+   python scripts/css_snapshot.py --write-baseline
+   python scripts/css_snapshot.py --check          # must print "computed styles match the baseline"
+   git add tests/css_snapshot/baseline.json
+   git commit -m "test(css): re-record baseline after the fifth sync (Chromium 161)"
+   git push origin main   # or PR, per repo convention
+   ```
 
-Pin: `litellm>=1.100.4` (never `1.82.7`/`1.82.8`; the `1.82.9` floor is
-not safe either — 20 open advisories). Keys come from `.env` only.
+   Then confirm shard 3/6 is green on `main`.
+2. **Sixth upstream sync** (52 commits, `63875932c6..1f033110`): let the
+   `upstream-sync.yml` automation open its PR (it runs on pushes to `main`) or run
+   the fast path in `UPSTREAM_SYNC.md`. Conflicts expected: none in the CSS/snapshot
+   area (untouched). After it merges, `gh pr checks` for its run is the oracle.
+3. **Root-cause `ci / PR checks` startup_failure** — owner checks repo Settings →
+   Actions for `pull_request_target` restrictions.
+4. **Unrun/unverified backlog** (full list in WORKLIST.md): full-boot smoke with real
+   keys; end-to-end agent-team boot; `test_email_reader_text_edits.py` local anomaly
+   (only if it reproduces on CI/main); upstream CI health remains unverifiable
+   (runs are `null`/`cancelled`).
 
-**Security finding (2026-12-14):** auditing the mandated floor against the
-GitHub advisory database showed `1.82.9` itself carries 20 open litellm
-advisories (4 critical: SSTI in `/prompts/test`, MCP auth bypass, arbitrary
-file write, plus credential-exfiltration SSRF). The newest fixed version is
-`1.100.4` (GHSA-7hp6-4w63-5g45), which has zero open advisories, so
-`LITELLM_MIN_SAFE_VERSION = "1.100.4"` is what `litellm_version_ok()` now
-enforces while `LITELLM_MIN_VERSION` keeps the handoff's number for the
-record. `tests/test_litellm_pin_advisories.py` pins the advisory table and
-fails if either the floor or the requirements/doc pins drift.
+## 4. Do / don't
 
-## 3. What is next
+- `main` now contains PR #43 including this document set. The **first** task in the
+  next session must be §3.1 (baseline re-record). Until it lands, `main` is red on
+  shard 3/6 and that gate carries no signal.
+- Do not hand-edit `baseline.json`; do not skip/weaken the snapshot test; do not
+  edit workflows to pass gates; do not squash/rebase a sync PR.
+- The local-only `app.py` diagnostic shim (`ODYSSEUS_UNTESTED_INTERPRETER_DIAGNOSTIC=1`)
+  stays out of every commit — verify `git status` shows nothing but intended files.
+- Never cite upstream CI as evidence (nothing runs there).
+- Drive copies of the failing junit/logs live in folder `0AA6uBUWjc482Uk9PVA` (owner's Drive).
 
-1. Boot the whole app (`uvicorn app:app`) with real keys and run
-   `POST /api/hermes/run` end-to-end — the router path itself is now covered by
-   the stub test, but the SSE route + UI have only been exercised in pieces.
-2. Track B follow-ups (`WORKLIST.md`): B3 prefill rejection, B4 adaptive buffer,
-   B7 sync rotation, B8 200-with-error body, B9 Chatbox `Instance-Id`, B10
-   browser test, B11 editable priority, B13 order-dependent tests.
-3. Security audit of the key pool + PII path (needs approval before it runs).
-4. The `pip-audit (advisory)` CI job is red: `pip-audit -r requirements.txt
-   --strict` resolves the whole tree, and `soupsieve>=4.0.0` (an upstream pin)
-   requires Python >=3.11.5 while this sandbox has 3.11.2 locally; on CI the
-   failure is inside `pip-audit`'s faked env, not a new dependency of ours.
-   It is `continue-on-error: true`, so it does not block the PR.
+## 5. Files in this handoff set
+
+- `SESSION_HANDOFF.md` — this file
+- `WORKLIST.md` — "Fifth sync" section updated; see "Later session" checklist
+- `CHANGELOG.md` — "Known issues" records the accepted red-at-merge decision
+- `UPSTREAM_SYNC.md` — sync log annotated with the red + deferral
+- `CSS_SNAPSHOT_BASELINE_FINDINGS.md` — full failure forensics and remedy

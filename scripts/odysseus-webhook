@@ -56,7 +56,7 @@ def _summary(t: "ScheduledTask", reveal: bool = False) -> dict:
 
 def _task_webhook_url(base: str, task_id: str, token: str) -> str:
     """Build the live task-route URL without leaking ids into path syntax."""
-    root = (base or "http://localhost:7000").rstrip("/")
+    root = (base or "http://localhost:7011").rstrip("/")
     task_part = quote(str(task_id), safe="")
     token_part = quote(str(token), safe="")
     return f"{root}/api/tasks/{task_part}/webhook/{token_part}"
@@ -154,7 +154,7 @@ def _build_parser():
 
     pu = sub.add_parser("url", parents=[common])
     pu.add_argument("id")
-    pu.add_argument("--base", help="base URL (default http://localhost:7000)")
+    pu.add_argument("--base", help="base URL (default http://localhost:7011)")
     pu.set_defaults(func=cmd_url)
 
     return p

@@ -62,7 +62,7 @@ docker compose up -d --build
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements-dev.txt
-python -m uvicorn app:app --host 127.0.0.1 --port 7000
+python app.py
 ```
 
 Debian 12 (bookworm) ships Python 3.11.2, which is below the floor. There the install stops inside pip with `No matching distribution found for soupsieve>=4.0.0`, before Odysseus can print its own version message. Use a newer interpreter for the venv instead of the system one, for example with [uv](https://docs.astral.sh/uv/):
@@ -159,9 +159,6 @@ Before implementation and review:
 
 > [!TIP]
 > **Large does not mean broad.** There is no arbitrary line-count limit for a well-scoped extraction. Correctness, reviewability, and integration risk determine whether the scope is acceptable.
-
-> [!CAUTION]
-> **Temporary Harness V2 coordination boundary:** Unrelated changes to `src/agent_loop.py` and closely related execution, authorization, orchestration, and context contracts are temporarily frozen while Harness V2 is developed and validated. Coordinate such work with maintainers. Other modules remain open, and urgent bug or security reports are welcome.
 
 These contributions remain subject to the [risk-based review policy](docs/maintainers/changes-and-review.md), current repository protections, and PR template.
 
