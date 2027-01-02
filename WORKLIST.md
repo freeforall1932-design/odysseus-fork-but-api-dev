@@ -28,7 +28,7 @@ Check these before merging PR #43.
   baseline instead of the fork's `d66bed59…`).
 
 **Unrun / unverified (owner or CI must do)**
-- [ ] Diagnose run `53218987449` (`startup_failure`, same push as PR #43) — no logs, never root-caused.
+- [ ] Diagnose `ci / PR checks` (`pr-description-check.yml`, `pull_request_target`) `startup_failure` in ~0 s — now seen twice (`53218987449`, `53268669044`). Not in `statusCheckRollup`; `gh run view` blames "a workflow file issue"; no logs. Ask the owner to check repo Actions settings for `pull_request_target` restrictions (token gets 403 on `actions/permissions`). Not merge-blocking, but red on every push until root-caused.
 - [ ] Full-boot smoke with real keys (`uvicorn app:app`, `POST /api/hermes/run` end-to-end) — open since the previous handoff.
 - [ ] Upstream `dev` CI health — unknown; upstream runs all `null`/`cancelled`. Do not cite upstream red/green as evidence.
 - [ ] `tests/test_email_reader_text_edits.py::test_cut_and_joined_mail_stays_text` — node exit 1 locally; **absent** from CI failure lists (attempt-2 junit shows only the snapshot test). Treat as sandbox artifact; only act on a CI repro.

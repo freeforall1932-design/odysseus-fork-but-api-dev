@@ -42,8 +42,16 @@ fork's own work since PR #42:
   Deterministic, single test, see §3.
 - Chromium regression shards (4), native Node, portability, gitleaks, actionlint,
   Trivy, pip-audit (advisory, `continue-on-error`): green or documented-red.
-- Uninvestigated: run `53218987449` ended `startup_failure` on the same push — no job logs,
-  never diagnosed. Treat as a known-unknown, not as passing evidence.
+- Uninvestigated, now **twice with identical signature**: `ci / PR checks`
+  (`.github/workflows/pr-description-check.yml`, `pull_request_target`) ends
+  `startup_failure` in ~0 s on every push — runs `53218987449` (2027-01-01 push)
+  and `53268669044` (docs push). `gh run view` reports "This run likely failed
+  because of a workflow file issue"; logs are absent; job-level API is empty.
+  The run never enters the PR's `statusCheckRollup`, so it does not block the
+  merge formally, but it is a real red run on every push. Suspected: repo-level
+  restriction on `pull_request_target` (the same repo returns 403 for
+  `actions/permissions` via this app token, so verify as owner) — needs owner
+  eyes in Settings → Actions, not a code change.
 
 ## 3. The one red gate — CSS computed-style snapshot
 
