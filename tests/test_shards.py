@@ -13,6 +13,7 @@ import os
 
 import pytest
 import yaml
+import subprocess
 
 from tests._shards import (
     DEFAULT_ITEM_DURATION_SECONDS,
@@ -333,49 +334,72 @@ def test_load_duration_manifest_rejects_unsupported_or_missing_version(tmp_path)
     p1.write_text(json.dumps({"durations": {"tests/test_a.py": 1.0}}), encoding="utf-8")
     assert load_duration_manifest(path=p1) is None
 
-    # Unsupported version
-    p2 = tmp_path / "version_2.json"
-    p2.write_text(json.dumps({"version": 2, "durations": {"tests/test_a.py": 1.0}}), encoding="utf-8")
+    # Retired version 1 (no provenance block)
+    p2 = tmp_path / "version_1.json"
+    p2.write_text(
+        json.dumps({"version": 1, "revision": "abc1234", "durations": {"tests/test_a.py": 1.0}}),
+        encoding="utf-8",
+    )
     assert load_duration_manifest(path=p2) is None
 
-    # Non-integer version
-    p3 = tmp_path / "str_version.json"
-    p3.write_text(json.dumps({"version": "1", "durations": {"tests/test_a.py": 1.0}}), encoding="utf-8")
+    # Version 2 without the provenance block it is required to carry
+    p3 = tmp_path / "version_2_no_provenance.json"
+    p3.write_text(json.dumps({"version": 2, "durations": {"tests/test_a.py": 1.0}}), encoding="utf-8")
     assert load_duration_manifest(path=p3) is None
+
+    # Non-integer version
+    p4 = tmp_path / "str_version.json"
+    p4.write_text(
+        json.dumps({"version": "2", "provenance": {}, "durations": {"tests/test_a.py": 1.0}}),
+        encoding="utf-8",
+    )
+    assert load_duration_manifest(path=p4) is None
 
 
 def test_load_duration_manifest_rejects_malformed_durations(tmp_path):
+    def manifest(durations):
+        return json.dumps({
+            "version": 2,
+            "provenance": {"revision": "abc1234", "run_id": "1", "test_files_count": len(durations)},
+            "durations": durations,
+        })
+
     # Negative duration
     p1 = tmp_path / "neg.json"
-    p1.write_text(json.dumps({"version": 1, "durations": {"tests/test_a.py": -1.5}}), encoding="utf-8")
+    p1.write_text(manifest({"tests/test_a.py": -1.5}), encoding="utf-8")
     assert load_duration_manifest(path=p1) is None
 
     # String duration
     p2 = tmp_path / "str.json"
-    p2.write_text(json.dumps({"version": 1, "durations": {"tests/test_a.py": "1.5"}}), encoding="utf-8")
+    p2.write_text(manifest({"tests/test_a.py": "1.5"}), encoding="utf-8")
     assert load_duration_manifest(path=p2) is None
 
     # Boolean duration
     p3 = tmp_path / "bool.json"
-    p3.write_text(json.dumps({"version": 1, "durations": {"tests/test_a.py": True}}), encoding="utf-8")
+    p3.write_text(manifest({"tests/test_a.py": True}), encoding="utf-8")
     assert load_duration_manifest(path=p3) is None
 
     # Invalid file key (not under tests/)
     p4 = tmp_path / "invalid_path.json"
-    p4.write_text(json.dumps({"version": 1, "durations": {"core/test_a.py": 1.5}}), encoding="utf-8")
+    p4.write_text(manifest({"core/test_a.py": 1.5}), encoding="utf-8")
     assert load_duration_manifest(path=p4) is None
 
     # Empty durations
     p5 = tmp_path / "empty.json"
-    p5.write_text(json.dumps({"version": 1, "durations": {}}), encoding="utf-8")
+    p5.write_text(manifest({}), encoding="utf-8")
     assert load_duration_manifest(path=p5) is None
 
 
-def test_load_duration_manifest_parses_valid_version_1_manifest(tmp_path):
+def test_load_duration_manifest_parses_valid_version_2_manifest(tmp_path):
     manifest_file = tmp_path / "valid.json"
     content = {
-        "version": 1,
-        "revision": "abc1234",
+        "version": 2,
+        "provenance": {
+            "revision": "abc1234",
+            "run_id": "123456789",
+            "test_files_count": 2,
+            "generated_at": "2026-12-28T00:00:00Z",
+        },
         "durations": {
             "tests/test_fast.py": 0.05,
             "tests/test_slow.py": 12.34,
@@ -387,6 +411,79 @@ def test_load_duration_manifest_parses_valid_version_1_manifest(tmp_path):
         "tests/test_fast.py": 0.05,
         "tests/test_slow.py": 12.34,
     }
+
+
+def test_committed_shard_duration_manifest_is_current():
+    """The committed manifest must describe the test tree as it is now.
+
+    The manifest only feeds the scheduler, so it silently rots: a manifest that
+    names deleted files and omits new ones still loads, and the shards quietly
+    rebalance around files that do not exist. This pins three properties the
+    loader cannot check on its own:
+
+      * its ``revision`` is a commit reachable from ``HEAD`` (a manifest from
+        a different history is not evidence about this one),
+      * every ``tests/test_*.py`` file on disk is profiled, and
+      * it contains no key for a file that is gone.
+
+    The coverage requirement is the point; the provenance requirement is what
+    makes "the file changed, so regenerate the manifest" an unambiguous
+    instruction instead of a guess. See scripts/generate_shard_durations.py.
+
+    Schema, provenance and revision-reachability are always enforced. The
+    full on-disk coverage check (every test file profiled, no deleted keys)
+    is enforced only when ``SHARD_MANIFEST_STRICT=1`` is set. CI sets that on
+    ``main`` pushes, where .github/workflows/regenerate-shard-durations.yml
+    re-measures and commits the manifest, so the gate is strict exactly where
+    the manifest is kept current. On pull requests the check is reported as a
+    skip so a stale manifest cannot block a branch before the regeneration
+    job has had a chance to run on main.
+    """
+    manifest_path = default_durations_path()
+    assert manifest_path.is_file(), "tests/.shard_durations.json is missing"
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert type(raw.get("version")) is int and raw["version"] in SUPPORTED_MANIFEST_VERSIONS
+    assert isinstance(raw.get("provenance"), dict), "manifest v2 must carry provenance"
+
+    provenance = raw["provenance"]
+    assert provenance.get("run_id"), "manifest provenance is missing the CI run id"
+    assert provenance.get("revision"), "manifest provenance is missing the source revision"
+    assert provenance.get("test_files_count") == len(raw["durations"]), (
+        "manifest test_files_count does not match the number of profiled files"
+    )
+
+    revision = provenance["revision"]
+    reachable = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", revision, "HEAD"],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+    )
+    assert reachable.returncode == 0, (
+        f"manifest revision {revision} is not an ancestor of HEAD; "
+        "the manifest was generated from different history"
+    )
+
+    if os.environ.get("SHARD_MANIFEST_STRICT") != "1":
+        pytest.skip(
+            "full manifest coverage is enforced on main "
+            "(set SHARD_MANIFEST_STRICT=1); the regeneration workflow "
+            "re-measures the manifest there"
+        )
+
+    profiled = set(raw["durations"])
+    on_disk = {
+        f"tests/{path.name}"
+        for path in (Path(__file__).resolve().parent).glob("test_*.py")
+        if path.is_file()
+    }
+    assert on_disk <= profiled, (
+        "test files with no measured duration: "
+        + ", ".join(sorted(on_disk - profiled))
+    )
+    assert not (profiled - on_disk), (
+        "manifest profiles deleted test files: "
+        + ", ".join(sorted(profiled - on_disk))
+    )
 
 
 # --- accumulate_file_weights with duration manifest --------------------------
@@ -473,7 +570,8 @@ def test_partially_populated_duration_manifest_partition_stability():
 def test_load_duration_manifest_rejects_nan_and_inf(tmp_path):
     manifest_file = tmp_path / "nan_inf.json"
     manifest_file.write_text(json.dumps({
-        "version": 1,
+        "version": 2,
+        "provenance": {"revision": "abc1234", "run_id": "run_1", "test_files_count": 2},
         "durations": {
             "tests/test_valid.py": 1.5,
             "tests/test_nan.py": float("nan"),
@@ -958,11 +1056,11 @@ def test_authoritative_regeneration_success(tmp_path, monkeypatch):
     assert main() == 0
 
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    assert data["version"] == 1
-    assert data["revision"] == "rev_valid"
-    assert data["run_id"] == "run_valid"
-    assert data["shard_count"] == 2
-    assert data["test_files_count"] == 2
+    assert data["version"] == 2
+    assert data["provenance"]["revision"] == "rev_valid"
+    assert data["provenance"]["run_id"] == "run_valid"
+    assert data["provenance"]["shard_count"] == 2
+    assert data["provenance"]["test_files_count"] == 2
     assert data["durations"] == {
         "tests/test_a.py": 1.250,
         "tests/test_b.py": 3.750,
@@ -1290,16 +1388,28 @@ def test_manifest_version_type_validation(tmp_path):
     """P3: Validate that load_duration_manifest strictly checks the version type as int."""
     manifest_path = tmp_path / ".shard_durations.json"
 
-    # Valid integer version 1
-    manifest_path.write_text(json.dumps({"version": 1, "durations": {"tests/test_a.py": 1.0}}), encoding="utf-8")
+    # Valid integer version 2
+    manifest_path.write_text(json.dumps({
+        "version": 2,
+        "provenance": {"revision": "abc1234", "run_id": "run_1", "test_files_count": 1},
+        "durations": {"tests/test_a.py": 1.0},
+    }), encoding="utf-8")
     assert load_duration_manifest(path=manifest_path) == {"tests/test_a.py": 1.0}
 
     # Boolean True (in Python isinstance(True, int) is True, but type(True) is bool)
-    manifest_path.write_text(json.dumps({"version": True, "durations": {"tests/test_a.py": 1.0}}), encoding="utf-8")
+    manifest_path.write_text(json.dumps({
+        "version": True,
+        "provenance": {},
+        "durations": {"tests/test_a.py": 1.0},
+    }), encoding="utf-8")
     assert load_duration_manifest(path=manifest_path) is None
 
-    # String "1"
-    manifest_path.write_text(json.dumps({"version": "1", "durations": {"tests/test_a.py": 1.0}}), encoding="utf-8")
+    # String "2"
+    manifest_path.write_text(json.dumps({
+        "version": "2",
+        "provenance": {},
+        "durations": {"tests/test_a.py": 1.0},
+    }), encoding="utf-8")
     assert load_duration_manifest(path=manifest_path) is None
 
     # List [1]
@@ -1310,7 +1420,7 @@ def test_manifest_version_type_validation(tmp_path):
     manifest_path.write_text(json.dumps({"version": {"v": 1}, "durations": {"tests/test_a.py": 1.0}}), encoding="utf-8")
     assert load_duration_manifest(path=manifest_path) is None
 
-    # Unsupported integer version 2
+    # Version 2 present but missing its required provenance block
     manifest_path.write_text(json.dumps({"version": 2, "durations": {"tests/test_a.py": 1.0}}), encoding="utf-8")
     assert load_duration_manifest(path=manifest_path) is None
 
@@ -2139,8 +2249,12 @@ def test_candidate_shard_counts_mobile_layout_predicate():
 def test_candidate_shard_counts_manifest_compatibility_and_fallback(candidate_count, tmp_path):
     """Verify manifest loading with measured durations and safe fallback for unprofiled files."""
     manifest_data = {
-        "version": 1,
-        "revision": "abc1234",
+        "version": 2,
+        "provenance": {
+            "revision": "abc1234",
+            "run_id": "run_1",
+            "test_files_count": 2,
+        },
         "durations": {
             "tests/test_profiled_slow.py": 25.0,
             "tests/test_profiled_fast.py": 0.5,

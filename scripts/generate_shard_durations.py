@@ -30,7 +30,7 @@ if __package__ in (None, ""):
 from tests._shards import DEFAULT_SHARD_COUNT
 
 
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 2
 DEFAULT_OUTPUT_RELATIVE = "tests/.shard_durations.json"
 
 
@@ -308,6 +308,27 @@ def parse_durations_json(
         durations[k] = val
 
     return durations
+
+
+def _read_manifest_provenance(
+    manifest_path: str | Path,
+) -> dict[str, object] | None:
+    """Read the ``provenance`` block of a v2 manifest, if it carries one.
+
+    Used by the ad-hoc ``--merge`` path so a regenerated manifest keeps the
+    revision/run identity of the manifest it is updating rather than dropping
+    those fields because the merge run has no sidecar metadata.
+    """
+    try:
+        data = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    prov = data.get("provenance")
+    if isinstance(prov, dict):
+        return prov
+    return None
 
 
 def aggregate_reports(
@@ -1003,13 +1024,33 @@ def main() -> int:
         print("Error: validated duration data is empty or invalid", file=sys.stderr)
         return 3
 
+    # `provenance` is the v2 block tests/_shards.py and
+    # tests/test_shards.py require: which revision and CI run the durations
+    # came from, so a stale manifest is identifiable from the file alone.
+    # In authoritative mode the sidecars supply revision/run/attempt; in the
+    # ad-hoc merge path they are not available, so carry the existing manifest's
+    # provenance forward rather than emitting a block with null fields.
+    if not args.authoritative and out_path.is_file():
+        try:
+            existing_meta = _read_manifest_provenance(out_path)
+        except Exception:
+            existing_meta = None
+        if existing_meta is not None:
+            provenance_sha = provenance_sha or existing_meta.get("revision")
+            provenance_run_id = provenance_run_id or existing_meta.get("run_id")
+            provenance_run_attempt = (
+                provenance_run_attempt or existing_meta.get("run_attempt")
+            )
+
     metadata = {
-        "revision": provenance_sha,
-        "run_id": provenance_run_id,
-        "run_attempt": provenance_run_attempt,
-        "shard_count": len(args.input),
-        "test_files_count": len(final_durations),
-        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "provenance": {
+            "revision": provenance_sha,
+            "run_id": provenance_run_id,
+            "run_attempt": provenance_run_attempt,
+            "shard_count": len(args.input),
+            "test_files_count": len(final_durations),
+            "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        },
     }
     write_manifest(final_durations, out_path, metadata=metadata)
     print(f"Wrote {len(final_durations)} file durations to {out_path}")

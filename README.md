@@ -37,11 +37,17 @@
 
 ## Quick Start
 
+> **Fork note:** this repository is a downstream fork of
+> [`odysseus-dev/odysseus`](https://github.com/odysseus-dev/odysseus). Clone
+> **this** repo to contribute here; `main` is the integration branch and
+> upstream changes arrive through the automated sync described in
+> [`UPSTREAM_SYNC.md`](UPSTREAM_SYNC.md).
+
 You need Docker.
 
 ```bash
-git clone -b main https://github.com/odysseus-dev/odysseus.git
-cd odysseus
+git clone -b main https://github.com/freeforall1932-design/odysseus-fork-but-api-dev.git
+cd odysseus-fork-but-api-dev
 cp .env.example .env
 docker compose up -d --build
 ```

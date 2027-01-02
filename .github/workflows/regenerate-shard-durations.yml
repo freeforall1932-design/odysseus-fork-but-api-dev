@@ -1,0 +1,124 @@
+# Regenerate the shard duration manifest from a completed CI test run.
+#
+# Purpose: tests/.shard_durations.json only feeds the shard planner, so it
+# silently rots — files are added and deleted without the manifest noticing,
+# and the shards quietly rebalance around stale weights. The manifest is
+# regenerated from real pytest JUnit reports by scripts/generate_shard_durations.py
+# and committed back to main, so the committed manifest always describes the
+# test tree as it exists at HEAD.
+#
+# tests/test_shards.py::test_committed_shard_duration_manifest_is_current is the
+# guard: on main (SHARD_MANIFEST_STRICT=1) it fails if the manifest's revision
+# is not an ancestor of HEAD, if any tests/test_*.py is unprofiled, or if the
+# manifest names a deleted file. This workflow is what keeps that gate green.
+#
+# Trigger: every CI run on main completes. The job downloads the six pytest
+# JUnit artifacts from that run, regenerates the manifest authoritatively, and
+# commits it back. Docs-only pushes skip pytest entirely, so there are no
+# artifacts to aggregate and the job exits early.
+#
+# One-time setup: none beyond the default GITHUB_TOKEN, which has contents
+# write on the repository where the workflow runs.
+
+name: Regenerate shard duration manifest
+
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers]
+    workflows: [CI]
+    types: [completed]
+
+# Default-deny; the job grants only what it needs.
+permissions: {}
+
+concurrency:
+  group: regenerate-shard-durations
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    name: Regenerate tests/.shard_durations.json
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Only act on successful CI runs on main; everything else is incidental.
+    if: >-
+      github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.ref == 'refs/heads/main'
+      && github.event.workflow_run.conclusion == 'success'
+    permissions:
+      contents: write   # commit the regenerated manifest back to main
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout repository (full history, no persisted credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.11'
+
+      - name: Let git push with the workflow token
+        run: gh auth setup-git
+
+      - name: Download pytest JUnit artifacts from the CI run
+        uses: actions/download-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: pytest-junit-
+          path: ${{ runner.temp }}/shard-reports
+          pattern: pytest-junit-*
+          run-id: ${{ github.event.workflow_run.id }}
+          if-no-files-found: ignore
+
+      - name: Regenerate manifest from shard reports
+        env:
+          SHARD_REPORTS: ${{ runner.temp }}/shard-reports
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+
+          reports=( "$SHARD_REPORTS"/pytest-junit-*/pytest-report.xml )
+          if [ ! -e "${reports[0]}" ]; then
+            echo "::notice::No pytest JUnit artifacts found; docs-only push or pytest skipped — nothing to regenerate."
+            exit 0
+          fi
+
+          # Each shard's sidecar (pytest-meta.json) travels with its report in
+          # the artifact. Verify they are all present before regenerating.
+          meta_count=0
+          for r in "${reports[@]}"; do
+            shard_dir="$(dirname "$r")"
+            if [ ! -f "$shard_dir/pytest-meta.json" ]; then
+              echo "::error::Missing pytest-meta.json sidecar for $r"
+              exit 1
+            fi
+            meta_count=$((meta_count + 1))
+          done
+          echo "Found $meta_count shard reports."
+
+          python scripts/generate_shard_durations.py \
+            --input "${reports[@]}" \
+            --authoritative \
+            --expected-shards 6 \
+            --revision "$CI_SHA" \
+            --repo-root .
+
+      - name: Commit the regenerated manifest
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          manifest="tests/.shard_durations.json"
+          git add "$manifest"
+
+          if git diff --cached --quiet; then
+            echo "Manifest unchanged — no commit needed."
+            exit 0
+          fi
+
+          git commit -m "chore: regenerate shard duration manifest from CI run ${{ github.event.workflow_run.id }}"
+          git push
+          echo "Committed updated $manifest."

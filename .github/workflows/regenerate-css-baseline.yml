@@ -1,0 +1,97 @@
+# Re-record the computed-style CSS baseline from a real Chromium render.
+#
+# Purpose: tests/css_snapshot/baseline.json pins the rendered CSS cascade for
+# the shipped app. It can only be produced by driving headless Chromium over
+# the static server (scripts/css_snapshot.py --write-baseline), which needs
+# the Playwright Chromium binary — not available in ad-hoc environments. When
+# the stylesheet changes legitimately (an upstream sync, a deliberate style
+# edit), the baseline must be re-recorded on the same Chromium version the CI
+# runner uses, or the --check gate reports drift that is not a regression.
+#
+# This workflow re-records the baseline on every push to main and commits the
+# result back, so the committed baseline always matches the rendered CSS at
+# HEAD on the CI Chromium build. The pytest-side --check gate then passes
+# against a baseline that was captured by the same browser, not a hand-edited
+# or stale one.
+#
+# Trigger: push to main. Manual dispatch is available for one-off re-records.
+#
+# One-time setup: none beyond the default GITHUB_TOKEN (contents write).
+
+name: Regenerate CSS baseline
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: regenerate-css-baseline
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    name: Re-record tests/css_snapshot/baseline.json
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write   # commit the re-recorded baseline back to main
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout repository (full history, no persisted credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.11'
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '22.23.4'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Browser binaries are keyed on the lockfile's Playwright version, the
+      # same cache key the CI pytest job uses so the Chromium build matches.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
+
+      - name: Verify Chromium launches
+        run: |
+          node -e "const { chromium } = require('playwright'); (async () => { const b = await chromium.launch(); await b.close(); })()"
+
+      - name: Re-record the CSS baseline
+        run: python scripts/css_snapshot.py --write-baseline
+
+      - name: Commit the re-recorded baseline
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          baseline="tests/css_snapshot/baseline.json"
+          git add "$baseline"
+
+          if git diff --cached --quiet; then
+            echo "Baseline unchanged — no commit needed."
+            exit 0
+          fi
+
+          git commit -m "chore: re-record CSS snapshot baseline from CI Chromium"
+          git push
+          echo "Committed updated $baseline."

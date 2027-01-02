@@ -198,7 +198,12 @@ else:
 
 # ========= CORS =========
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
-allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost,http://127.0.0.1").split(",")
+# Include the default app port: a browser Origin carries the port, so a
+# port-less entry ("http://localhost") never matches "http://localhost:7011".
+allowed_origins = os.getenv(
+    "ALLOWED_ORIGINS",
+    "http://localhost,http://127.0.0.1,http://localhost:7011,http://127.0.0.1:7011",
+).split(",")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
@@ -834,8 +839,12 @@ else:
         "(ChromaDB may not be reachable yet — routes will retry lazily)"
     )
 
-# ========= IMPORT CONFIG =========
-from src.config import config
+# ========= CONFIG =========
+# `setup_search_routes` takes an optional config object; the app has none
+# (search settings come from Settings/env via `src.constants`), so None is
+# passed below. The upstream `src.config` module is deliberately not imported
+# here: it only carries import-time directory/validation side effects and a
+# `LLM_*`/`SEARCH_*`/`DATA_*` settings surface that nothing reads.
 
 # ========= COMPONENT INITIALIZATION =========
 from src.app_initializer import initialize_managers
@@ -978,7 +987,7 @@ app.include_router(history_router)
 # Search
 from routes.search.search_routes import setup_search_routes
 from src.domain_vector import get_domain_vector_store
-app.include_router(setup_search_routes(config, domain_store=get_domain_vector_store))
+app.include_router(setup_search_routes(None, domain_store=get_domain_vector_store))
 
 # Presets
 from routes.preset_routes import setup_preset_routes

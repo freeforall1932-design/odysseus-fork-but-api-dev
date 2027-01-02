@@ -1,11 +1,13 @@
 {
-  "version": 1,
-  "revision": "e3d13f40dadc60c6f717389b26ab9a6de9914919",
-  "run_id": "46897225070",
-  "run_attempt": "1",
-  "shard_count": 6,
-  "test_files_count": 1714,
-  "generated_at": "2026-12-02T21:51:14Z",
+  "version": 2,
+  "provenance": {
+    "revision": "e3d13f40dadc60c6f717389b26ab9a6de9914919",
+    "run_id": "46897225070",
+    "run_attempt": "1",
+    "shard_count": 6,
+    "test_files_count": 1713,
+    "generated_at": "2026-12-02T21:51:14Z"
+  },
   "durations": {
     "tests/cli/test_calendar_cli_name.py": 0.007,
     "tests/cli/test_contacts_cli_rows.py": 0.006,

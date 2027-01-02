@@ -5,6 +5,15 @@ Thanks for helping improve Odysseus. The best contributions are **focused, revie
 > [!IMPORTANT]
 > **Public pull requests target `dev`, not `main`.** Search existing work before implementing, and follow the current [PR template](.github/pull_request_template.md). Runtime changes require relevant execution evidence, not just a green CI badge.
 
+> [!NOTE]
+> **This repository is a fork.** Upstream is
+> [`odysseus-dev/odysseus`](https://github.com/odysseus-dev/odysseus); this repo
+> carries downstream changes on `main` and pulls upstream through
+> `freeforall1932-design/odysseus-fork-but-api`. Open PRs against **this**
+> repository's `main`, and read [`UPSTREAM_SYNC.md`](UPSTREAM_SYNC.md) before
+> touching anything sync-related — sync merges must be merge commits, never
+> squash or rebase.
+
 ## At a glance
 
 | Topic | What contributors should do |
